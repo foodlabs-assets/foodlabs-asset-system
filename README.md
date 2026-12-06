@@ -33,6 +33,16 @@ Fixed asset management for Foodlabs: a mobile-first web app for scanning, mainte
 - **Warranty**: accounting or admin records the end date and who gives it from the asset card (Add warranty). `WarrantyAlertDays` (30) before it ends, the daily job alerts accounting, the location's managers and the technician (or the maintenance backups), once per warranty date, in the app and by e-mail (alert WarrantyEnding).
 - **Search**: by asset code, name, serial number or model; MR-/TR-/CNT- numbers open the record.
 
+## Accounting (phase 4)
+
+- **Schedule per asset.** Straight line, monthly, down to a salvage value of `SalvageValue` (1 KWD) on every asset. An asset from the old register starts at the cut-over month with its opening accumulated depreciation and remaining months; an old asset with no opening balance is worked out from its purchase date; a new asset starts the month after purchase. An asset missing its cost, useful life or purchase date is listed on the month's page and left out, never guessed.
+- **Monthly run** (Depreciation page, accounting and admin). Pick the open month, type the month's sales for each cost centre, check the split and Approve. Cost goes to the asset's cost-centre exception, else its location's cost centre, else its department's rule; whole-company and multi-centre amounts are split by the sales typed in, to the thousandth with the leftover going to the largest share. Approval needs every shared amount to have sales. Months close in order and are then locked (`DeprRuns`, `DeprLines` per asset, `DeprAlloc` per cost centre, `SalesMonthly`). Only an admin can reopen, newest month first.
+- **Xero journal.** One summed manual journal per approved month: debit lines per cost centre and expense account with the tracking category, credit lines per accumulated depreciation account, plus the lines of disposals dated in the month. Columns follow Xero's manual journal import (`XeroTrackingName`, `XeroTaxRate` in Settings; dates are written dd/mm/yyyy). Export is refused while an account is missing on a category or in Settings.
+- **Remaining life.** Admin only (asset card > Change remaining life), with a reason. It applies from the first month not yet approved; closed months never change.
+- **Disposals** (`Disposals`, DSP-001…). A manager of the location asks (reason Sold, Damaged, Lost or Scrapped); accounting approves with the date and the sale price, or rejects with a reason; accounting can also dispose directly from the asset card. The book value, gain or loss are fixed at that moment, the asset becomes Disposed, depreciation stops after the disposal month, and the gain or loss goes to `DisposalGainLossAccount` in the month's journal. The date cannot be before the last approved month.
+- **Fully depreciated** assets stay on the register at the salvage value and stop costing; the register report flags them for the dashboard.
+- **Reports** (CSV, open in Excel): asset register at a month, opening-balance check against a recalculation from each purchase date, disposals, summary by cost centre, depreciation by asset; the Xero reconciliation is on its own page.
+
 ## First-time setup
 
 1. Create the Google Sheet on the owner account; open Extensions > Apps Script; paste `backend/Code.gs`.
@@ -48,12 +58,13 @@ Transfer the sheet (with its bound script) to the new owner, redeploy the web ap
 
 - `node test/backend.test.js` runs `Code.gs` against in-memory mocks of the Apps Script services.
 - `node test/phase3.test.js` covers maintenance, transfers, counts, notifications and search.
-- `python3 test/ui_test.py` and `python3 test/ui_phase3.py` run the front end in headless Chrome against a local mock backend that executes the real `Code.gs`.
+- `node test/phase4.test.js` covers schedules, the sales split, month close, disposals, the journal and the reports.
+- `python3 test/ui_test.py`, `python3 test/ui_phase3.py` and `python3 test/ui_phase4.py` run the front end in headless Chrome against a local mock backend that executes the real `Code.gs`.
 
 ## Phases
 
 1. Foundation: sheet schema, backend, Google sign-in, roles, admin page. Done.
 2. Initial count and labels: label stock and printing, count-team registration, matching against the old register. Done.
 3. Operations: scan and search, maintenance, transfers, fast stock count, notifications. In-app part done; e-mail and scheduled jobs next.
-4. Accounting: depreciation, Xero journals, disposals.
+4. Accounting: depreciation, Xero journals, disposals. Done.
 5. Dashboard.

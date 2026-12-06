@@ -177,7 +177,8 @@
     var items = [['home', 'Home'], ['scan', 'Scan']];
     if (u.role !== 'CountTeam') items.push(['maintenance', 'Maintenance']);
     if (canCount()) items.push(['count', 'Count']);
-    if (u.canAdmin) items = items.concat([['labels', 'Labels'], ['matching', 'Matching'], ['recon', 'Reconciliation'], ['admin', 'Admin']]);
+    if (u.canAdmin) items = items.concat([['labels', 'Labels'], ['matching', 'Matching'], ['recon', 'Reconciliation'], ['accounting', 'Depreciation'], ['disposals', 'Disposals'], ['admin', 'Admin']]);
+    else if (u.role === 'Manager') items.push(['disposals', 'Disposals']);
     var nav = items.map(function (it) { return h('a', { href: '#/' + it[0], class: active === it[0] ? 'active' : '', text: it[1] }); });
     root.appendChild(h('header', { class: 'topbar' },
       h('div', { class: 'brand' }, h('img', { src: 'assets/icon.svg', alt: '' }), h('span', { text: 'Foodlabs Assets' })),
@@ -204,6 +205,8 @@
     if (parts[0] === 'labels' && state.user.canAdmin) return renderLabels();
     if (parts[0] === 'matching' && state.user.canAdmin) return renderMatching();
     if (parts[0] === 'recon' && state.user.canAdmin) return renderRecon();
+    if (parts[0] === 'accounting' && state.user.canAdmin) return renderAccounting(parts[1] || '');
+    if (parts[0] === 'disposals' && (state.user.canAdmin || state.user.role === 'Manager')) return renderDisposals();
     if (parts[0] === 'maintenance') return renderMaintenance(parts[1] ? decodeURIComponent(parts[1]).toUpperCase() : '');
     if (parts[0] === 'count' && canCount()) return parts[1] ? renderCount(decodeURIComponent(parts[1]).toUpperCase()) : renderCountStart();
     renderHome();
@@ -232,7 +235,11 @@
       w.transfers.length ? workList('Transfers waiting for receipt', w.transfers, transferRow, '') : null,
       u.role === 'CountTeam' ? null : workList(mTitle, mItems, requestRow, 'Nothing open.'),
       w.counts.length ? workList('Counts in progress', w.counts, countRow, '') : null,
-      (w.missing || []).length ? workList('Missing assets', w.missing, missingRow, '') : null));
+      (w.missing || []).length ? workList('Missing assets', w.missing, missingRow, '') : null,
+      (w.disposals || []).length ? workList('Disposals waiting for you', w.disposals, function (x) {
+        return h('a', { class: 'workitem', href: '#/disposals' }, h('div', { class: 'strong', text: x.AssetCode + ' · ' + x.AssetName }),
+          h('div', { class: 'small muted', text: x.Reason + ' · asked by ' + x.RequestedByName }));
+      }, '') : null));
     loadWork().then(function (fresh) {
       if (location.hash.replace(/^#\/?/, '').split('/')[0] !== 'home' && location.hash !== '' ) return;
       if (fresh && JSON.stringify(fresh) !== JSON.stringify(w)) renderHome();
@@ -1090,6 +1097,243 @@
   }
 
   // ----------------------------------------------------------------- recon
+
+  // ------------------------------------------------------------ depreciation
+  function renderAccounting(period) {
+    var box = h('div', null, h('div', { class: 'card' }, h('div', { class: 'spinner' })));
+    shell('accounting', h('div', { class: 'stack' }, h('h2', { text: 'Depreciation' }), box));
+    api('depreciation', period ? { period: period } : {}).then(function (d) { paintDepr(box, d); })
+      .catch(function (e) { clear(box); box.appendChild(h('div', { class: 'error', text: e.message })); });
+  }
+  function xeroDate(iso) { return iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4); }
+  function paintDepr(box, d) {
+    clear(box);
+    var approved = d.status === 'Approved';
+    var periods = d.runs.map(function (r) { return r.Period; });
+    if (periods.indexOf(d.nextPeriod) === -1) periods.push(d.nextPeriod);
+    var pick = h('select', { 'aria-label': 'Month' });
+    periods.slice().reverse().forEach(function (p) {
+      var o = h('option', { value: p, text: p + (p === d.nextPeriod ? ' (open)' : ' (approved)') });
+      if (p === d.period) o.selected = true;
+      pick.appendChild(o);
+    });
+    pick.addEventListener('change', function () { location.hash = '#/accounting/' + pick.value; });
+    box.appendChild(h('div', { class: 'card' }, h('div', { class: 'row-between' }, h('div', null, field('Month', pick)), statusBadge(approved ? 'Closed' : 'Open')),
+      h('div', { class: 'stats' }, stat('Depreciation of the month', money(d.total)), stat('Assets', d.assets),
+        stat('Status', approved ? 'Approved by ' + (d.approvedBy || '') : 'Not approved yet'))));
+    (d.blockers || []).forEach(function (b) { box.appendChild(h('div', { class: 'card notice missing' }, h('div', { class: 'strong', text: b }))); });
+    (d.notices || []).forEach(function (b) { box.appendChild(h('div', { class: 'card notice' }, h('div', { class: 'small', text: b }))); });
+    if (d.issues && d.issues.length) {
+      box.appendChild(h('section', { class: 'card' }, h('h3', { text: 'Assets left out: data missing (' + d.issues.length + ')' }),
+        h('div', { class: 'worklist' }, d.issues.slice(0, 50).map(function (i) {
+          return h('a', { class: 'workitem', href: '#/scan/' + i.code }, h('div', { class: 'strong', text: i.code + ' · ' + i.name }), h('div', { class: 'small bad', text: i.issue }));
+        }))));
+    }
+    // Sales of the month
+    var inputs = {};
+    var salesRows = d.costCenters.map(function (c) {
+      var inp = h('input', { type: 'number', step: '0.001', min: '0', class: 'cellinput', value: d.sales[c.id] === undefined ? '' : String(d.sales[c.id]), 'aria-label': 'Sales of ' + c.name, disabled: approved });
+      inputs[c.id] = inp;
+      return h('tr', null, h('td', { 'data-label': 'Cost centre', text: c.name }), h('td', { 'data-label': 'Sales of the month' }, inp));
+    });
+    var saveBtn = h('button', { class: 'btn primary', text: 'Save sales', disabled: approved });
+    saveBtn.addEventListener('click', function () {
+      var entries = [];
+      Object.keys(inputs).forEach(function (id) { if (inputs[id].value !== '') entries.push({ CostCenterId: id, Sales: inputs[id].value }); });
+      if (!entries.length) { toast('Type the sales first.'); return; }
+      saveBtn.disabled = true;
+      api('saveSales', { period: d.period, entries: entries }).then(function (nd) { toast('Sales saved'); paintDepr(box, nd); })
+        .catch(function (e) { saveBtn.disabled = false; toast(e.message); });
+    });
+    box.appendChild(h('section', { class: 'card' }, h('h3', { text: 'Sales of ' + d.period }),
+      h('div', { class: 'muted small', text: 'Depreciation shared by several cost centres is split by these sales. Type them for every cost centre that has sales.' }),
+      h('table', { class: 'table' }, h('thead', null, h('tr', null, h('th', { text: 'Cost centre' }), h('th', { text: 'Sales' }))), h('tbody', null, salesRows)),
+      approved ? null : h('div', { class: 'actions' }, saveBtn)));
+    // Split
+    var tb = h('tbody');
+    d.alloc.forEach(function (r) {
+      tb.appendChild(h('tr', null, h('td', { 'data-label': 'Cost centre', text: r.CostCenter }), h('td', { 'data-label': 'Expense account', text: r.ExpenseAccount || '(not set)' }),
+        h('td', { 'data-label': 'Amount', class: 'num', text: money(r.Amount) })));
+    });
+    box.appendChild(h('section', { class: 'card' }, h('h3', { text: 'Depreciation by cost centre' }),
+      d.alloc.length ? h('table', { class: 'table' }, h('thead', null, h('tr', null, h('th', { text: 'Cost centre' }), h('th', { text: 'Expense account' }), h('th', { class: 'num', text: 'Amount' }))), tb)
+        : h('div', { class: 'muted small', text: 'Nothing to show yet.' })));
+    var acts = h('div', { class: 'actions left' });
+    if (!approved) {
+      var ap = h('button', { class: 'btn primary', text: 'Approve ' + d.period, disabled: !d.canApprove });
+      ap.addEventListener('click', function () {
+        if (!confirm('Approve ' + d.period + '?\nTotal ' + money(d.total) + '. The month closes; only an admin can reopen it.')) return;
+        ap.disabled = true;
+        api('approveRun', { period: d.period }).then(function (nd) { toast('Approved'); paintDepr(box, nd); })
+          .catch(function (e) { ap.disabled = false; toast(e.message); });
+      });
+      acts.appendChild(ap);
+    } else {
+      var jb = h('button', { class: 'btn primary', text: 'Export Xero journal' });
+      jb.addEventListener('click', function () {
+        jb.disabled = true;
+        api('journal', { period: d.period }).then(function (j) {
+          jb.disabled = false;
+          var out = [['*Narration', '*Date', 'Description', '*AccountCode', '*TaxRate', '*Amount', 'TrackingName1', 'TrackingOption1']];
+          j.lines.forEach(function (l) { out.push([l.Narration, xeroDate(l.Date), l.Description, l.AccountCode, l.TaxRate, l.Amount, l.TrackingName1, l.TrackingOption1]); });
+          downloadCsv(j.filename, out);
+        }).catch(function (e) { jb.disabled = false; toast(e.message); });
+      });
+      acts.appendChild(jb);
+      var sb = h('button', { class: 'btn', text: 'Export asset lines' });
+      sb.addEventListener('click', function () {
+        var out = [['Asset', 'Depreciation', 'Expense account', 'Accumulated depreciation account']];
+        d.lines.forEach(function (l) { out.push([l.AssetCode, l.Amount, l.ExpenseAccount, l.AccumAccount]); });
+        downloadCsv('Depreciation ' + d.period + ' by asset.csv', out);
+      });
+      acts.appendChild(sb);
+    }
+    var cb = h('button', { class: 'btn', text: 'Export summary' });
+    cb.addEventListener('click', function () {
+      var out = [['Cost centre', 'Expense account', 'Amount']].concat(d.alloc.map(function (r) { return [r.CostCenter, r.ExpenseAccount, r.Amount]; }));
+      out.push(['Total', '', d.total]);
+      downloadCsv('Depreciation ' + d.period + ' by cost centre.csv', out);
+    });
+    acts.appendChild(cb);
+    if (d.canReopen) {
+      var rb = h('button', { class: 'btn', text: 'Reopen ' + d.period });
+      rb.addEventListener('click', function () {
+        if (!confirm('Reopen ' + d.period + '? Its depreciation is removed and recalculated when you approve it again.')) return;
+        rb.disabled = true;
+        api('reopenRun', { period: d.period }).then(function (nd) { toast('Reopened'); paintDepr(box, nd); })
+          .catch(function (e) { rb.disabled = false; toast(e.message); });
+      });
+      acts.appendChild(rb);
+    }
+    box.appendChild(h('section', { class: 'card' }, acts));
+    // Reports
+    var rp = h('input', { type: 'month', value: d.period });
+    var rbtn = h('button', { class: 'btn', text: 'Asset register' });
+    rbtn.addEventListener('click', function () {
+      rbtn.disabled = true;
+      api('registerReport', { period: rp.value }).then(function (r) {
+        rbtn.disabled = false;
+        var out = [['Asset', 'Name', 'Category', 'Location', 'Status', 'Purchase date', 'Cost', 'Accumulated depreciation at ' + r.period, 'Book value', 'Monthly depreciation', 'Months left', 'Fully depreciated']];
+        r.rows.forEach(function (x) { out.push([x.AssetCode, x.Name, x.Category, x.Location, x.Status, x.PurchaseDate, x.Cost, x.AccumDepr, x.Nbv, x.Monthly, x.MonthsLeft, x.FullyDepreciated ? 'Yes' : '']); });
+        out.push(['Total', '', '', '', '', '', r.totals.cost, r.totals.accum, r.totals.nbv]);
+        downloadCsv('Asset register ' + r.period + '.csv', out);
+      }).catch(function (e) { rbtn.disabled = false; toast(e.message); });
+    });
+    var obtn = h('button', { class: 'btn', text: 'Check opening balances' });
+    obtn.addEventListener('click', function () {
+      obtn.disabled = true;
+      api('openingCheck').then(function (r) {
+        obtn.disabled = false;
+        var out = [['Asset', 'Name', 'Purchase date', 'Cost', 'Useful life', 'In the old register', 'Recalculated from purchase date', 'Difference', 'Check']];
+        r.rows.forEach(function (x) { out.push([x.AssetCode, x.Name, x.PurchaseDate, x.Cost, x.LifeMonths, x.Booked, x.Recalculated, x.Difference, x.Flag ? 'Check' : '']); });
+        downloadCsv('Opening balance check.csv', out);
+        toast(r.flagged + ' asset(s) differ');
+      }).catch(function (e) { obtn.disabled = false; toast(e.message); });
+    });
+    var dbtn = h('button', { class: 'btn', text: 'Disposals report' });
+    dbtn.addEventListener('click', function () {
+      api('disposals').then(function (r) {
+        var out = [['Disposal', 'Asset', 'Name', 'Reason', 'Date', 'Cost', 'Accumulated depreciation', 'Book value', 'Proceeds', 'Gain or loss', 'Status']];
+        r.disposals.filter(function (x) { return x.Status === 'Done'; }).forEach(function (x) { out.push([x.DisposalId, x.AssetCode, x.AssetName, x.Reason, x.DisposalDate, x.Cost, x.AccumDepr, x.Nbv, x.Proceeds, x.GainLoss, x.Status]); });
+        downloadCsv('Disposals.csv', out);
+      }).catch(function (e) { toast(e.message); });
+    });
+    box.appendChild(h('section', { class: 'card' }, h('h3', { text: 'Reports' }),
+      h('div', { class: 'muted small', text: 'Files open in Excel. The Xero reconciliation is on the Reconciliation page.' }),
+      h('div', { class: 'actions left' }, h('label', { class: 'small', text: 'Month ' }, rp), rbtn, obtn, dbtn)));
+  }
+
+  // -------------------------------------------------------------- disposals
+  var DISPOSAL_REASONS = ['Sold', 'Damaged', 'Lost', 'Scrapped'];
+  function reasonSelect() {
+    var sel = h('select');
+    sel.appendChild(h('option', { value: '', text: 'Choose…' }));
+    DISPOSAL_REASONS.forEach(function (r) { sel.appendChild(h('option', { value: r, text: r })); });
+    return sel;
+  }
+  function disposalDialog(asset, onDone) {
+    var reason = reasonSelect(), notes = h('input', { type: 'text', maxlength: '300' }), err = h('div');
+    var go = h('button', { class: 'btn primary', text: 'Send to accounting' });
+    var ov = modal('Dispose of ' + asset.AssetCode, h('div', { class: 'body' }, err,
+      h('div', { class: 'muted small', text: asset.Name }), field('Why does it leave?', reason, true), field('Notes', notes),
+      h('div', { class: 'hint', text: 'Accounting checks the request and records the date and any sale price.' })), go);
+    go.addEventListener('click', function () {
+      clear(err);
+      if (!reason.value) { err.appendChild(h('div', { class: 'error', text: 'Choose a reason.' })); return; }
+      go.disabled = true;
+      api('requestDisposal', { code: asset.AssetCode, reason: reason.value, notes: notes.value })
+        .then(function (d) { ov.close(); toast('Sent to accounting'); onDone(d); })
+        .catch(function (e) { err.appendChild(h('div', { class: 'error', text: e.message })); go.disabled = false; });
+    });
+  }
+  /** Accounting records the disposal: from a request (id given) or straight from the asset. */
+  function disposeDialog(asset, request, onDone) {
+    var reason = reasonSelect(); if (request) reason.value = request.Reason;
+    var date = h('input', { type: 'date', max: new Date().toISOString().slice(0, 10) });
+    var proceeds = h('input', { type: 'number', step: '0.001', min: '0' }), note = h('input', { type: 'text', maxlength: '300' }), err = h('div');
+    var go = h('button', { class: 'btn primary', text: 'Record disposal' });
+    var ov = modal('Dispose of ' + asset.AssetCode, h('div', { class: 'body' }, err,
+      h('div', { class: 'muted small', text: asset.Name + (request ? ' · asked by ' + request.RequestedByName : '') }),
+      field('Why does it leave?', reason, true), field('Date', date, true, 'Depreciation stops after this month.'),
+      field('Sale price', proceeds, false, 'Only when it was sold.'), field('Note', note)), go);
+    go.addEventListener('click', function () {
+      clear(err);
+      if (!reason.value || !date.value) { err.appendChild(h('div', { class: 'error', text: 'Choose the reason and the date.' })); return; }
+      go.disabled = true;
+      var call = request ? api('decideDisposal', { id: request.DisposalId, decision: 'Approve', values: { date: date.value, proceeds: proceeds.value, note: note.value } })
+        : api('disposeNow', { code: asset.AssetCode, reason: reason.value, values: { date: date.value, proceeds: proceeds.value, note: note.value } });
+      call.then(function (d) { ov.close(); toast('Disposal recorded'); onDone(d); })
+        .catch(function (e) { err.appendChild(h('div', { class: 'error', text: e.message })); go.disabled = false; });
+    });
+  }
+  function lifeDialog(asset, onDone) {
+    var left = h('input', { type: 'number', step: '1', min: '1', max: '600', value: asset.depr && asset.depr.months ? String(asset.depr.months) : '' });
+    var why = h('input', { type: 'text', maxlength: '120' }), err = h('div');
+    var go = h('button', { class: 'btn primary', text: 'Change' });
+    var ov = modal('Remaining life of ' + asset.AssetCode, h('div', { class: 'body' }, err,
+      field('Months left', left, true, 'From the first month not yet approved. Months already approved do not change.'), field('Reason', why, true)), go);
+    go.addEventListener('click', function () {
+      clear(err); go.disabled = true;
+      api('lifeChange', { code: asset.AssetCode, remaining: left.value, reason: why.value })
+        .then(function (d) { ov.close(); toast('Changed from ' + d.effective); onDone(d); })
+        .catch(function (e) { err.appendChild(h('div', { class: 'error', text: e.message })); go.disabled = false; });
+    });
+  }
+  function renderDisposals() {
+    var box = h('div', null, h('div', { class: 'card' }, h('div', { class: 'spinner' })));
+    shell('disposals', h('div', { class: 'stack' }, h('h2', { text: 'Disposals' }), box));
+    var fin = state.user.canAdmin;
+    api('disposals').then(function (d) {
+      clear(box);
+      var open = d.disposals.filter(function (x) { return x.Status === 'Requested'; });
+      var rest = d.disposals.filter(function (x) { return x.Status !== 'Requested'; });
+      function row(x) {
+        var line = h('a', { class: 'workitem', href: '#/scan/' + x.AssetCode },
+          h('div', { class: 'row-between' }, h('div', { class: 'strong', text: x.AssetCode + ' · ' + x.AssetName }), statusBadge(x.Status === 'Done' ? 'Closed' : x.Status === 'Rejected' ? 'Cancelled' : 'Open')),
+          h('div', { class: 'small muted', text: x.Reason + ' · asked by ' + x.RequestedByName + ' on ' + fmtTime(x.RequestedAt) + (x.Location ? ' · ' + x.Location : '') }),
+          x.Status === 'Done' && fin ? h('div', { class: 'small', text: x.DisposalDate + ' · book value ' + money(x.Nbv) + ' · sold for ' + money(x.Proceeds || 0) + ' · ' + (Number(x.GainLoss) >= 0 ? 'gain ' : 'loss ') + money(Math.abs(x.GainLoss)) }) : null,
+          x.Status === 'Rejected' ? h('div', { class: 'small', text: 'Rejected: ' + x.DecisionNote }) : null);
+        if (x.Status !== 'Requested' || !fin) return line;
+        var wrap = h('div', { class: 'workitem' }, line);
+        var acts = h('div', { class: 'actions left' });
+        acts.appendChild(h('button', { class: 'btn primary', text: 'Approve', onclick: function () {
+          disposeDialog({ AssetCode: x.AssetCode, Name: x.AssetName }, x, function () { renderDisposals(); loadWork(); });
+        } }));
+        acts.appendChild(h('button', { class: 'btn', text: 'Reject', onclick: function () {
+          var note = prompt('Why is it rejected?');
+          if (!note) return;
+          api('decideDisposal', { id: x.DisposalId, decision: 'Reject', values: { note: note } }).then(function () { toast('Rejected'); renderDisposals(); loadWork(); }).catch(function (e) { toast(e.message); });
+        } }));
+        wrap.appendChild(acts);
+        return wrap;
+      }
+      box.appendChild(h('section', { class: 'card' }, h('div', { class: 'row-between' }, h('h3', { text: 'Waiting for accounting' }), h('span', { class: 'badge', text: String(open.length) })),
+        open.length ? h('div', { class: 'worklist' }, open.map(row)) : h('div', { class: 'muted small', text: 'Nothing waiting.' })));
+      box.appendChild(h('section', { class: 'card' }, h('h3', { text: 'Decided' }),
+        rest.length ? h('div', { class: 'worklist' }, rest.slice(0, 100).map(row)) : h('div', { class: 'muted small', text: 'No disposals yet.' })));
+    }).catch(function (e) { clear(box); box.appendChild(h('div', { class: 'error', text: e.message })); });
+  }
+
   function renderRecon() {
     var box = h('div', null, h('div', { class: 'card' }, h('div', { class: 'spinner' })));
     shell('recon', h('div', { class: 'stack' }, h('div', { class: 'row-between' }, h('h2', { text: 'Reconciliation with Xero, 31 Dec 2026' })), box));
@@ -1513,8 +1757,21 @@
       transferDialog(asset, function () { loadWork(); refreshAsset(asset.AssetCode, rerender); });
     } }));
     if (asset.Status !== 'Under review') acts.appendChild(h('button', { class: 'btn', text: 'Print custody form', onclick: function () { printCustody(asset, null); } }));
+    if (ctx.canRequestDisposal) acts.appendChild(h('button', { class: 'btn', text: 'Request disposal', onclick: function () {
+      disposalDialog(asset, function () { loadWork(); refreshAsset(asset.AssetCode, rerender); });
+    } }));
+    if (ctx.canDispose) acts.appendChild(h('button', { class: 'btn', text: 'Dispose of this asset', onclick: function () {
+      disposeDialog(asset, null, function () { loadWork(); refreshAsset(asset.AssetCode, rerender); });
+    } }));
+    if (ctx.canChangeLife) acts.appendChild(h('button', { class: 'btn', text: 'Change remaining life', onclick: function () {
+      lifeDialog(asset, function () { refreshAsset(asset.AssetCode, rerender); });
+    } }));
     if (ctx.canEditWarranty) acts.appendChild(h('button', { class: 'btn', text: asset.WarrantyEnd ? 'Edit warranty' : 'Add warranty', onclick: function () { warrantyDialog(asset, rerender); } }));
     if (acts.childNodes.length) box.appendChild(h('div', { class: 'card' }, acts));
+    if (ctx.openDisposal) box.appendChild(h('div', { class: 'card notice' }, h('div', { class: 'strong', text: 'Disposal waiting for accounting: ' + ctx.openDisposal.Reason }),
+      h('div', { class: 'small', text: 'Asked by ' + ctx.openDisposal.RequestedByName + ' on ' + fmtTime(ctx.openDisposal.RequestedAt) })));
+    if (asset.depr && asset.depr.ok) box.appendChild(h('div', { class: 'card small' }, h('div', { class: 'strong', text: 'Depreciation' }),
+      h('div', { class: 'muted', text: money(asset.depr.monthly) + ' a month from ' + asset.depr.start + ' for ' + asset.depr.months + ' more month(s)' + (asset.depr.changed ? ' (life changed by an admin)' : '') })));
     if (ctx.nextService) box.appendChild(h('div', { class: 'card small row-between' },
       h('div', null, h('div', { class: 'strong', text: 'Periodic maintenance every ' + ctx.nextService.everyMonths + ' months' }),
         h('div', { class: 'muted', text: ctx.nextService.open ? 'A preventive request is open now.' : 'Next due ' + ctx.nextService.date + '. The request opens by itself.' })),

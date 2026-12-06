@@ -1541,6 +1541,11 @@ function assetContext_(user, asset) {
     transfer: tr ? transferView_(tr) : null,
     canRequestMaintenance: asset.Status !== 'Disposed' && asset.Status !== 'Missing' && canActOnAsset_(user, asset),
     canEditWarranty: user.Role === 'Accounting' || user.Role === 'Admin',
+    canRequestDisposal: ['Active', 'In maintenance', 'Missing'].indexOf(asset.Status) !== -1 && canActOnAsset_(user, asset) && !isAdmin_(user)
+      && !readTable_('Disposals').some(function (d) { return d.AssetCode === asset.AssetCode && d.Status === 'Requested'; }),
+    canDispose: ['Active', 'In maintenance', 'Missing'].indexOf(asset.Status) !== -1 && isAdmin_(user),
+    canChangeLife: user.Role === 'Admin' && ['Disposed', 'Under review'].indexOf(asset.Status) === -1,
+    openDisposal: (function () { var d = readTable_('Disposals').filter(function (x) { return x.AssetCode === asset.AssetCode && x.Status === 'Requested'; })[0]; return d ? disposalView_(d, fin) : null; })(),
     canMarkFound: asset.Status === 'Missing' && (canActOnAsset_(user, asset) || user.Role === 'CountTeam'),
     canTransfer: !tr && (asset.Status === 'Active' || asset.Status === 'In maintenance') && canActOnAsset_(user, asset),
     canReceive: !!tr && (isAdmin_(user) || mine.indexOf(String(tr.ToLocationId)) !== -1),
