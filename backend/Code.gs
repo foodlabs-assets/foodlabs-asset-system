@@ -10,7 +10,7 @@
  * runs on another origin and cannot send Google cookies.
  */
 
-var APP_VERSION = '0.3.0';
+var APP_VERSION = '0.4.0';
 var TZ = 'Asia/Kuwait';
 
 var ROLES = ['Admin', 'Accounting', 'Management', 'Manager', 'Technician', 'CountTeam'];
@@ -31,6 +31,8 @@ var MR_PRIORITIES = ['Normal', 'Urgent'];
 var PREVENTIVE = 'Preventive';
 var TR_STATUSES = ['Awaiting receipt', 'Received', 'Cancelled'];
 var COUNT_STATUSES = ['Open', 'Finished', 'Cancelled'];
+var DISPOSAL_REASONS = ['Sold', 'Damaged', 'Lost', 'Scrapped'];
+var DISPOSAL_STATUSES = ['Requested', 'Done', 'Rejected'];
 
 /**
  * Table definitions. Field types drive both server validation and the generic
@@ -198,7 +200,11 @@ var SCHEMA = {
       { name: 'InvoiceNo', label: 'Invoice number', type: 'text', finance: true },
       { name: 'CostCenters', label: 'Cost centres (exception)', type: 'refs', table: 'CostCenters', finance: true },
       { name: 'MatchedAt', label: 'Matched at', type: 'text', finance: true },
-      { name: 'MatchedBy', label: 'Matched by', type: 'text', finance: true }
+      { name: 'MatchedBy', label: 'Matched by', type: 'text', finance: true },
+      { name: 'DeprStart', label: 'Depreciation schedule starts (YYYY-MM)', type: 'text', finance: true },
+      { name: 'DeprFrom', label: 'Accumulated depreciation when the schedule starts', type: 'number', finance: true },
+      { name: 'DeprMonths', label: 'Months left on the schedule', type: 'number', finance: true },
+      { name: 'DisposedAt', label: 'Disposed on', type: 'text', finance: true }
     ]
   },
   LegacyLines: {
@@ -211,6 +217,46 @@ var SCHEMA = {
       { name: 'AccumDeprDec2026', type: 'number' }, { name: 'NbvDec2026', type: 'number' },
       { name: 'RemainingMonths', type: 'number' }, { name: 'Flags' },
       { name: 'MatchStatus' }, { name: 'MatchedAssets' }, { name: 'MatchNote' }
+    ]
+  },
+  SalesMonthly: {
+    title: 'Monthly sales', key: 'SalesKey', system: true,
+    fields: [{ name: 'SalesKey' }, { name: 'Period' }, { name: 'CostCenterId' }, { name: 'Sales', type: 'number' },
+      { name: 'EnteredAt' }, { name: 'EnteredBy' }]
+  },
+  DeprRuns: {
+    title: 'Depreciation runs', key: 'Period', system: true,
+    fields: [{ name: 'Period' }, { name: 'Status' }, { name: 'ApprovedAt' }, { name: 'ApprovedBy' },
+      { name: 'Total', type: 'number' }, { name: 'AssetCount', type: 'number' }]
+  },
+  DeprLines: {
+    title: 'Depreciation per asset', key: 'Period', system: true,
+    fields: [{ name: 'Period' }, { name: 'AssetCode' }, { name: 'Amount', type: 'number' },
+      { name: 'ExpenseAccount' }, { name: 'AccumAccount' }]
+  },
+  DeprAlloc: {
+    title: 'Depreciation per cost centre', key: 'Period', system: true,
+    fields: [{ name: 'Period' }, { name: 'CostCenterId' }, { name: 'ExpenseAccount' }, { name: 'Amount', type: 'number' }]
+  },
+  Disposals: {
+    title: 'Disposals', key: 'DisposalId', prefix: 'DSP',
+    fields: [
+      { name: 'DisposalId', label: 'Disposal', type: 'text', keyField: true },
+      { name: 'AssetCode', label: 'Asset', type: 'text' },
+      { name: 'Reason', label: 'Reason', type: 'select', options: DISPOSAL_REASONS },
+      { name: 'Notes', label: 'Notes', type: 'text' },
+      { name: 'Status', label: 'Status', type: 'select', options: DISPOSAL_STATUSES },
+      { name: 'RequestedAt', label: 'Requested at', type: 'text' },
+      { name: 'RequestedBy', label: 'Requested by', type: 'text' },
+      { name: 'DisposalDate', label: 'Disposal date', type: 'text', finance: true },
+      { name: 'Proceeds', label: 'Sale proceeds', type: 'number', finance: true },
+      { name: 'Cost', label: 'Cost', type: 'number', finance: true },
+      { name: 'AccumDepr', label: 'Accumulated depreciation', type: 'number', finance: true },
+      { name: 'Nbv', label: 'Book value', type: 'number', finance: true },
+      { name: 'GainLoss', label: 'Gain or loss', type: 'number', finance: true },
+      { name: 'DecidedAt', label: 'Decided at', type: 'text' },
+      { name: 'DecidedBy', label: 'Decided by', type: 'text' },
+      { name: 'DecisionNote', label: 'Decision note', type: 'text' }
     ]
   },
   NotificationTypes: {
@@ -310,7 +356,12 @@ var DEFAULT_SETTINGS = [
   ['CountTeamOpen', 'FALSE', 'TRUE while the count team may register assets on blank labels'],
   ['PhotoFolderId', '', 'Drive folder for asset photos (filled automatically)'],
   ['AppUrl', 'https://foodlabs-assets.github.io/foodlabs-asset-system/', 'Link to the app used in e-mails'],
-  ['MaintenanceTypes', 'Breakdown, Preventive, Other', 'Choices for the type of a maintenance request, separated by commas']
+  ['MaintenanceTypes', 'Breakdown, Preventive, Other', 'Choices for the type of a maintenance request, separated by commas'],
+  ['SalvageValue', '1', 'Value left on every asset after depreciation, in KWD'],
+  ['XeroTrackingName', 'Cost Centre', 'Name of the tracking category in Xero (journal file)'],
+  ['XeroTaxRate', 'Tax Exempt', 'Tax rate written on every line of the Xero journal file'],
+  ['DisposalGainLossAccount', '', 'Xero account for the gain or loss on disposals'],
+  ['DisposalProceedsAccount', '', 'Xero account that receives the sale proceeds of disposals']
 ];
 
 /** Cost centres as they are written in Xero, seeded once; edit or add more in admin. */
@@ -333,7 +384,9 @@ var SEED_NOTIFICATION_TYPES = [
   ['CountGaps', 'Count finished with missing assets or assets from other locations: to admin and accounting', true],
   ['MissingFound', 'A missing asset was found again: to admin and accounting', false],
   ['CountReminder', 'No stock count for the set number of months: to the location\'s managers, repeated every two weeks until counted', true],
-  ['WarrantyEnding', 'A warranty ends soon: to accounting, the location\'s managers and the technician (or the area and operations managers)', true]
+  ['WarrantyEnding', 'A warranty ends soon: to accounting, the location\'s managers and the technician (or the area and operations managers)', true],
+  ['DisposalRequested', 'A manager asks to dispose of an asset: to accounting', true],
+  ['DisposalDecided', 'Disposal done or rejected: to the requester', false]
 ];
 
 var SEED_LABEL_TEMPLATES = [['50 x 25 mm', 50, 25], ['60 x 40 mm', 60, 40]];
@@ -456,7 +509,7 @@ function formatSheets() {
   return 'Formatted';
 }
 
-var SHEET_ORDER = ['Assets', 'Maintenance', 'Transfers', 'Counts', 'LegacyLines', 'LabelBatches', 'Users', 'Locations', 'Departments', 'Brands', 'CostCenters',
+var SHEET_ORDER = ['Assets', 'Maintenance', 'Transfers', 'Counts', 'Disposals', 'DeprRuns', 'DeprAlloc', 'DeprLines', 'SalesMonthly', 'LegacyLines', 'LabelBatches', 'Users', 'Locations', 'Departments', 'Brands', 'CostCenters',
   'Categories', 'Types', 'Makes', 'LabelTemplates', 'XeroBalances', 'Settings', 'NotificationTypes', 'Notifications', 'AuditLog'];
 var BRAND_GREEN = '#0f5e4b';
 
@@ -606,6 +659,18 @@ function handle_(req) {
     case 'readNotices': return readNotices_(user, p.ids || []);
     case 'markFound': return markFound_(user, p.code);
     case 'setWarranty': return setWarranty_(user, p.code, p.end, p.provider);
+    case 'depreciation': return deprView_(user, p.period);
+    case 'saveSales': return saveSales_(user, p.period, p.entries || []);
+    case 'approveRun': return approveRun_(user, p.period);
+    case 'reopenRun': return reopenRun_(user, p.period);
+    case 'journal': return journal_(user, p.period);
+    case 'lifeChange': return lifeChange_(user, p.code, p.remaining, p.reason);
+    case 'requestDisposal': return requestDisposal_(user, p.code, p.reason, p.notes);
+    case 'disposals': return disposals_(user);
+    case 'decideDisposal': return decideDisposal_(user, p.id, p.decision, p.values || {});
+    case 'disposeNow': return disposeNow_(user, p.code, p.reason, p.values || {});
+    case 'registerReport': return registerReport_(user, p.period);
+    case 'openingCheck': return openingCheck_(user);
     default: throw appError_('BAD_REQUEST', 'Unknown action.');
   }
 }
@@ -898,6 +963,7 @@ function assetView_(r, finance) {
   });
   out.Photos = splitIds_(r.Photos);
   out.UpdatedAt = r.UpdatedAt || '';
+  if (finance) out.depr = deprInfo_(r);
   return out;
 }
 
@@ -1456,6 +1522,7 @@ function work_(user) {
       out.missing.push({ code: a.AssetCode, name: a.Name, location: locName_(a.LocationId), since: a.MissingSince || '', count: a.MissingCount || '' });
     }
   });
+  if (isAdmin_(user)) out.disposals = readTable_('Disposals').filter(function (d) { return d.Status === 'Requested'; }).map(function (d) { return disposalView_(d, true); });
   out.maintenance.reverse(); out.transfers.reverse();
   return out;
 }
@@ -2279,7 +2346,7 @@ function updateRow_(name, rowIndex, obj) {
  * keeps checkboxes on real rows only and gives every record that lacks an ID
  * the next free one. Runs once, on the first request after deploy.
  */
-var DATA_FIX_VERSION = '0.3.0';
+var DATA_FIX_VERSION = '0.4.0';
 function ensureDataFixed_() {
   var props = PropertiesService.getScriptProperties();
   if (props.getProperty('DATA_FIX') === DATA_FIX_VERSION) return;
@@ -2457,3 +2524,539 @@ function pad_(n, width) { var s = String(n); while (s.length < width) s = '0' + 
 function now_() { return Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm:ss'); }
 
 function appError_(code, message) { var e = new Error(message); e.code = code; return e; }
+
+// ===========================================================================
+// Phase 4: accounting — depreciation, month close, disposals, Xero journal
+// ===========================================================================
+
+function monthIdx_(p) {
+  var m = /^(\d{4})-(\d{2})/.exec(String(p || ''));
+  return m ? Number(m[1]) * 12 + Number(m[2]) - 1 : NaN;
+}
+function monthStr_(idx) { return Math.floor(idx / 12) + '-' + pad_(idx % 12 + 1, 2); }
+function monthEnd_(p) {
+  var m = /^(\d{4})-(\d{2})/.exec(String(p));
+  return new Date(Date.UTC(Number(m[1]), Number(m[2]), 0)).toISOString().slice(0, 10);
+}
+function cutoverMonth_() { return String(setting_('CutoverDate') || '2027-01-01').slice(0, 7); }
+function salvage_() { var v = Number(setting_('SalvageValue')); return isNaN(v) || String(setting_('SalvageValue')) === '' ? 1 : v; }
+function milli_(n) { return Math.round(Number(n) * 1000); }
+function checkPeriod_(period) {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(String(period || ''))) throw appError_('INVALID', 'Choose a month like 2027-01.');
+  if (monthIdx_(period) < monthIdx_(cutoverMonth_())) throw appError_('INVALID', 'Depreciation starts in ' + cutoverMonth_() + '.');
+  return String(period);
+}
+function today_() { return ymd_(new Date()); }
+function requireSuperAdmin_(user) {
+  if (user.Role !== 'Admin') throw appError_('FORBIDDEN', 'Only an admin can do this.');
+}
+
+/**
+ * The depreciation schedule of one asset: from `start` (YYYY-MM), `months` equal
+ * instalments take the book value from `from` accumulated down to cost - salvage.
+ * Assets from the old register start at the cut-over with their opening balance;
+ * new assets start the month after purchase. Accounting never edits the schedule
+ * directly: only an admin changes the remaining life.
+ */
+function sched_(a) {
+  var cost = Number(a.Cost), salv = salvage_();
+  if (!(cost > 0)) return { ok: false, reason: 'No cost' };
+  if (String(a.DeprStart || '') !== '') {
+    return { ok: true, explicit: true, start: String(a.DeprStart), from: Number(a.DeprFrom) || 0, months: Number(a.DeprMonths) || 0, cost: cost, salvage: salv };
+  }
+  var life = Number(a.LifeMonths) || 0;
+  var cut = cutoverMonth_(), cutIdx = monthIdx_(cut);
+  var pdIdx = monthIdx_(String(a.PurchaseDate || '').slice(0, 7));
+  var hasOpen = String(a.OpeningAccumDepr) !== '' && a.OpeningAccumDepr !== null && a.OpeningAccumDepr !== undefined;
+  var hasRem = String(a.RemainingMonths) !== '';
+  var from, months;
+  if (hasOpen) {
+    from = Math.min(Number(a.OpeningAccumDepr) || 0, cost);
+    if (hasRem) months = Number(a.RemainingMonths) || 0;
+    else if (life > 0) months = Math.max(0, life - (isNaN(pdIdx) ? 0 : Math.max(0, cutIdx - pdIdx - 1)));
+    else return { ok: false, reason: 'No useful life' };
+    return { ok: true, start: cut, from: from, months: months, cost: cost, salvage: salv };
+  }
+  if (!(life > 0)) return { ok: false, reason: 'No useful life' };
+  if (isNaN(pdIdx)) return { ok: false, reason: 'No purchase date' };
+  if (pdIdx < cutIdx) {
+    // Old asset with no opening balance: work it out from the purchase date.
+    var k = Math.min(Math.max(0, cutIdx - pdIdx - 1), life);
+    return { ok: true, start: cut, from: round3_(Math.max(0, cost - salv) * k / life), months: life - k, cost: cost, salvage: salv };
+  }
+  return { ok: true, start: monthStr_(pdIdx + 1), from: 0, months: life, cost: cost, salvage: salv };
+}
+/** Accumulated depreciation at the end of month p, from the schedule alone. */
+function accumSched_(s, p) {
+  var base = Math.max(0, s.cost - s.salvage - s.from);
+  var k = monthIdx_(p) - monthIdx_(s.start) + 1;
+  if (k <= 0 || s.months <= 0) return s.from;
+  k = Math.min(k, s.months);
+  return round3_(s.from + base * k / s.months);
+}
+/** Depreciation of one month, in thousandths (whole numbers, so sums are exact). */
+function monthMilli_(s, p) {
+  return milli_(accumSched_(s, p)) - milli_(accumSched_(s, monthStr_(monthIdx_(p) - 1)));
+}
+function linesIndex_() {
+  var idx = {};
+  readTable_('DeprLines').forEach(function (l) { (idx[l.AssetCode] = idx[l.AssetCode] || []).push({ period: String(l.Period), amount: Number(l.Amount) || 0 }); });
+  return idx;
+}
+/** Accumulated depreciation of an asset at the end of month p. */
+function accumAt_(a, p, linesIdx) {
+  var s = sched_(a);
+  if (!s.ok) return Number(a.OpeningAccumDepr) || 0;
+  var pre = monthIdx_(s.start) - 1;
+  if (monthIdx_(p) >= pre) return accumSched_(s, p);
+  var back = 0;
+  ((linesIdx || {})[a.AssetCode] || []).forEach(function (l) { if (monthIdx_(l.period) > monthIdx_(p) && monthIdx_(l.period) <= pre) back += l.amount; });
+  return round3_(Math.max(0, s.from - back));
+}
+function deprInfo_(a) {
+  var s = sched_(a);
+  if (!s.ok) return { ok: false, reason: s.reason };
+  var base = Math.max(0, s.cost - s.salvage - s.from);
+  return { ok: true, start: s.start, months: s.months, monthly: s.months > 0 ? round3_(base / s.months) : 0, changed: !!s.explicit };
+}
+function depreciable_(a, p) {
+  if (a.Status === 'Under review') return false;
+  if (a.Status === 'Disposed') return String(a.DisposedAt || '').slice(0, 7) >= p;
+  return true;
+}
+
+function appendRows_(name, objs) {
+  if (!objs.length) return;
+  var sh = sheet_(name);
+  var headers = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
+  var target = lastDataRow_(sh) + 1;
+  var need = target + objs.length - 1;
+  if (need > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), need - sh.getMaxRows() + 50);
+  sh.getRange(target, 1, objs.length, headers.length)
+    .setValues(objs.map(function (o) { return headers.map(function (h) { return o[h] === undefined ? '' : o[h]; }); }));
+  invalidate_(name);
+}
+/** Empties the rows of a table that match; they are the newest rows, so the gap is at the end. */
+function clearRowsWhere_(name, pred) {
+  var sh = sheet_(name);
+  var rows = readTableFromSheet_(name).filter(pred).map(function (r) { return r.__row; }).sort(function (x, y) { return x - y; });
+  var cols = sh.getLastColumn();
+  var i = 0;
+  while (i < rows.length) {
+    var j = i;
+    while (j + 1 < rows.length && rows[j + 1] === rows[j] + 1) j++;
+    sh.getRange(rows[i], 1, rows[j] - rows[i] + 1, cols).clearContent();
+    i = j + 1;
+  }
+  invalidate_(name);
+}
+
+function runsApproved_() {
+  return readTable_('DeprRuns').filter(function (r) { return r.Status === 'Approved'; })
+    .sort(function (x, y) { return monthIdx_(x.Period) - monthIdx_(y.Period); });
+}
+function nextPeriod_() {
+  var runs = runsApproved_();
+  return runs.length ? monthStr_(monthIdx_(runs[runs.length - 1].Period) + 1) : cutoverMonth_();
+}
+function salesMap_(period) {
+  var m = {};
+  readTable_('SalesMonthly').forEach(function (r) { if (String(r.Period) === period) m[r.CostCenterId] = Number(r.Sales) || 0; });
+  return m;
+}
+
+/** Splits an amount (thousandths) by weights; the leftover thousandths go to the largest remainders. */
+function splitMilli_(amount, weights) {
+  var sum = weights.reduce(function (s, w) { return s + w; }, 0);
+  var shares = weights.map(function (w) { return Math.floor(amount * w / sum); });
+  var left = amount - shares.reduce(function (s, v) { return s + v; }, 0);
+  var order = weights.map(function (w, i) { return { i: i, r: amount * w / sum - shares[i] }; })
+    .sort(function (x, y) { return y.r - x.r || x.i - y.i; });
+  for (var k = 0; k < left; k++) shares[order[k].i] += 1;
+  return shares;
+}
+
+/** Works out a month from the schedules, the cost-centre rules and the sales entered. */
+function computePeriod_(period) {
+  var t = { Locations: readTable_('Locations'), Departments: readTable_('Departments') };
+  var cats = {}, ccName = {}, activeCc = [];
+  readTable_('Categories').forEach(function (c) { cats[c.CategoryId] = c; });
+  readTable_('CostCenters').forEach(function (c) { ccName[c.CostCenterId] = c.Name; if (truthy_(c.Active)) activeCc.push(String(c.CostCenterId)); });
+  var sales = salesMap_(period);
+  var groups = {}, accum = {}, lines = [], issues = [], noAccount = {}, total = 0;
+  readTable_('Assets').forEach(function (a) {
+    if (!depreciable_(a, period)) return;
+    var s = sched_(a);
+    if (!s.ok) { if (a.Status !== 'Disposed') issues.push({ code: a.AssetCode, name: a.Name, issue: s.reason }); return; }
+    if (s.months <= 0 && s.from < s.cost - s.salvage - 0.0005) issues.push({ code: a.AssetCode, name: a.Name, issue: 'No months left but not fully depreciated' });
+    var amt = monthMilli_(s, period);
+    if (amt <= 0) return;
+    var cat = cats[a.CategoryId] || {};
+    if (!cat.DeprExpenseAccount || !cat.AccumDeprAccount) noAccount[cat.Name || '(no category)'] = true;
+    var cc = costCentersFor_(a, t);
+    var gkey = cc.whole ? 'ALL' : cc.ids.slice().sort().join(',');
+    var key = gkey + '|' + (cat.DeprExpenseAccount || '');
+    var g = groups[key] || (groups[key] = { gkey: gkey, account: cat.DeprExpenseAccount || '', amount: 0 });
+    g.amount += amt;
+    accum[cat.AccumDeprAccount || ''] = (accum[cat.AccumDeprAccount || ''] || 0) + amt;
+    lines.push({ AssetCode: a.AssetCode, Amount: amt / 1000, ExpenseAccount: cat.DeprExpenseAccount || '', AccumAccount: cat.AccumDeprAccount || '' });
+    total += amt;
+  });
+  var alloc = {}, missingSales = {};
+  Object.keys(groups).forEach(function (k) {
+    var g = groups[k];
+    var ids = g.gkey === 'ALL' ? activeCc : g.gkey.split(',');
+    var shares;
+    if (ids.length === 1) shares = [g.amount];
+    else {
+      var w = ids.map(function (id) { return milli_(sales[id] || 0); });
+      if (w.reduce(function (s, v) { return s + v; }, 0) <= 0) {
+        ids.forEach(function (id) { missingSales[id] = true; });
+        return;
+      }
+      shares = splitMilli_(g.amount, w);
+    }
+    ids.forEach(function (id, i) {
+      if (!shares[i]) return;
+      var ak = id + '|' + g.account;
+      alloc[ak] = alloc[ak] || { CostCenterId: id, CostCenter: ccName[id] || id, ExpenseAccount: g.account, amount: 0 };
+      alloc[ak].amount += shares[i];
+    });
+  });
+  var blockers = [];
+  var ms = Object.keys(missingSales).map(function (id) { return ccName[id] || id; });
+  if (ms.length) blockers.push('Enter the sales of this month for: ' + ms.join(', ') + '.');
+  return {
+    period: period, total: total / 1000, assets: lines.length, lines: lines, issues: issues,
+    notices: Object.keys(noAccount).length ? ['Set the Xero accounts on these categories before exporting the journal: ' + Object.keys(noAccount).join(', ') + '.'] : [],
+    blockers: blockers,
+    alloc: Object.keys(alloc).map(function (k) { var x = alloc[k]; return { CostCenterId: x.CostCenterId, CostCenter: x.CostCenter, ExpenseAccount: x.ExpenseAccount, Amount: x.amount / 1000 }; })
+      .sort(function (x, y) { return x.CostCenter < y.CostCenter ? -1 : x.CostCenter > y.CostCenter ? 1 : 0; }),
+    accum: Object.keys(accum).map(function (k) { return { AccumAccount: k, Amount: accum[k] / 1000 }; })
+  };
+}
+
+function deprView_(user, period) {
+  requireAccounting_(user);
+  var runs = runsApproved_();
+  var next = nextPeriod_();
+  var p = period ? checkPeriod_(period) : next;
+  var approved = findBy_(runs, 'Period', p);
+  var out;
+  if (approved) {
+    var lines = readTable_('DeprLines').filter(function (l) { return String(l.Period) === p; });
+    var names = {};
+    readTable_('CostCenters').forEach(function (c) { names[c.CostCenterId] = c.Name; });
+    var acc = {};
+    lines.forEach(function (l) { acc[l.AccumAccount] = (acc[l.AccumAccount] || 0) + milli_(l.Amount); });
+    out = { period: p, total: Number(approved.Total) || 0, assets: Number(approved.AssetCount) || 0, issues: [], notices: [], blockers: [],
+      lines: lines.map(function (l) { return { AssetCode: l.AssetCode, Amount: Number(l.Amount), ExpenseAccount: l.ExpenseAccount, AccumAccount: l.AccumAccount }; }),
+      alloc: readTable_('DeprAlloc').filter(function (r) { return String(r.Period) === p; }).map(function (r) {
+        return { CostCenterId: r.CostCenterId, CostCenter: names[r.CostCenterId] || r.CostCenterId, ExpenseAccount: r.ExpenseAccount, Amount: Number(r.Amount) };
+      }).sort(function (x, y) { return x.CostCenter < y.CostCenter ? -1 : x.CostCenter > y.CostCenter ? 1 : 0; }),
+      accum: Object.keys(acc).map(function (k) { return { AccumDeprAccount: k, AccumAccount: k, Amount: acc[k] / 1000 }; }),
+      status: 'Approved', approvedAt: approved.ApprovedAt, approvedBy: approved.ApprovedBy };
+  } else {
+    if (monthIdx_(p) > monthIdx_(next)) throw appError_('INVALID', 'Approve ' + next + ' first.');
+    out = computePeriod_(p);
+    out.status = 'Draft';
+  }
+  out.sales = salesMap_(p);
+  out.costCenters = readTable_('CostCenters').filter(function (c) { return truthy_(c.Active); })
+    .map(function (c) { return { id: c.CostCenterId, name: c.Name }; });
+  out.nextPeriod = next;
+  out.cutover = cutoverMonth_();
+  out.runs = runs.map(function (r) { return { Period: r.Period, Total: Number(r.Total) || 0, AssetCount: Number(r.AssetCount) || 0, ApprovedBy: r.ApprovedBy, ApprovedAt: r.ApprovedAt }; });
+  out.canApprove = out.status === 'Draft' && p === next && !out.blockers.length;
+  out.canReopen = user.Role === 'Admin' && out.status === 'Approved' && runs.length > 0 && runs[runs.length - 1].Period === p;
+  return out;
+}
+
+function saveSales_(user, period, entries) {
+  requireAccounting_(user);
+  var p = checkPeriod_(period);
+  if (!Array.isArray(entries) || !entries.length) throw appError_('INVALID', 'Nothing to save.');
+  withLock_(function () {
+    if (findBy_(runsApproved_(), 'Period', p)) throw appError_('INVALID', p + ' is already approved. An admin must reopen it first.');
+    var known = {};
+    readTableFromSheet_('CostCenters').forEach(function (c) { known[c.CostCenterId] = true; });
+    var rows = readTableFromSheet_('SalesMonthly');
+    var add = [];
+    entries.forEach(function (e) {
+      var id = String(e.CostCenterId || '');
+      if (!known[id]) throw appError_('INVALID', 'Unknown cost centre ' + id + '.');
+      var n = Number(e.Sales);
+      if (e.Sales === '' || e.Sales === null || e.Sales === undefined || isNaN(n) || n < 0 || n > 1e9) throw appError_('INVALID', 'Sales must be a number of zero or more.');
+      var key = p + '|' + id;
+      var ex = findBy_(rows, 'SalesKey', key);
+      var rec = { SalesKey: key, Period: p, CostCenterId: id, Sales: round3_(n), EnteredAt: now_(), EnteredBy: user.Email };
+      if (ex) {
+        if (Number(ex.Sales) !== rec.Sales) audit_(user.Email, 'SalesMonthly', key, 'update', 'Sales', ex.Sales, rec.Sales);
+        updateRow_('SalesMonthly', ex.__row, rec);
+      } else { add.push(rec); audit_(user.Email, 'SalesMonthly', key, 'create', 'Sales', '', rec.Sales); }
+    });
+    appendRows_('SalesMonthly', add);
+  });
+  return deprView_(user, p);
+}
+
+function approveRun_(user, period) {
+  requireAccounting_(user);
+  var p = checkPeriod_(period);
+  withLock_(function () {
+    var runs = runsApproved_();
+    if (findBy_(runs, 'Period', p)) throw appError_('INVALID', p + ' is already approved.');
+    if (p !== nextPeriod_()) throw appError_('INVALID', 'Approve ' + nextPeriod_() + ' first.');
+    var c = computePeriod_(p);
+    if (c.blockers.length) throw appError_('INVALID', c.blockers[0]);
+    appendRows_('DeprLines', c.lines.map(function (l) { return { Period: p, AssetCode: l.AssetCode, Amount: l.Amount, ExpenseAccount: l.ExpenseAccount, AccumAccount: l.AccumAccount }; }));
+    appendRows_('DeprAlloc', c.alloc.map(function (r) { return { Period: p, CostCenterId: r.CostCenterId, ExpenseAccount: r.ExpenseAccount, Amount: r.Amount }; }));
+    appendRows_('DeprRuns', [{ Period: p, Status: 'Approved', ApprovedAt: now_(), ApprovedBy: user.Email, Total: c.total, AssetCount: c.assets }]);
+    audit_(user.Email, 'DeprRuns', p, 'approve', 'Total', '', c.total);
+  });
+  return deprView_(user, p);
+}
+
+function reopenRun_(user, period) {
+  requireSuperAdmin_(user);
+  var p = checkPeriod_(period);
+  withLock_(function () {
+    var runs = runsApproved_();
+    if (!findBy_(runs, 'Period', p)) throw appError_('INVALID', p + ' is not approved.');
+    if (runs[runs.length - 1].Period !== p) throw appError_('INVALID', 'Reopen ' + runs[runs.length - 1].Period + ' first; months are closed in order.');
+    clearRowsWhere_('DeprLines', function (r) { return String(r.Period) === p; });
+    clearRowsWhere_('DeprAlloc', function (r) { return String(r.Period) === p; });
+    clearRowsWhere_('DeprRuns', function (r) { return String(r.Period) === p; });
+    audit_(user.Email, 'DeprRuns', p, 'reopen', 'Status', 'Approved', 'Open');
+  });
+  return deprView_(user, p);
+}
+
+/** From the first month that is not approved yet, the asset's schedule runs over `remaining` more months. */
+function lifeChange_(user, code, remaining, reason) {
+  requireSuperAdmin_(user);
+  var months = Number(remaining);
+  if (!/^\d+$/.test(String(remaining)) || months < 1 || months > 600) throw appError_('INVALID', 'Enter the months left, from 1 to 600.');
+  var why = String(reason || '').trim();
+  if (why.length < 3) throw appError_('INVALID', 'Write the reason for the change.');
+  return withLock_(function () {
+    var a = findBy_(readTableFromSheet_('Assets'), 'AssetCode', String(code || '').toUpperCase());
+    if (!a) throw appError_('NOT_FOUND', 'Asset not found.');
+    if (a.Status === 'Disposed' || a.Status === 'Under review') throw appError_('INVALID', 'This asset cannot be changed now.');
+    var s = sched_(a);
+    if (!s.ok) throw appError_('INVALID', 'Fill the cost, purchase date and useful life first (' + s.reason + ').');
+    var e = nextPeriod_();
+    var from = accumAt_(a, monthStr_(monthIdx_(e) - 1), linesIndex_());
+    var upd = { DeprStart: e, DeprFrom: from, DeprMonths: months, UpdatedAt: now_(), UpdatedBy: user.Email };
+    updateRow_('Assets', a.__row, upd);
+    audit_(user.Email, 'Assets', a.AssetCode, 'update', 'DeprMonths', s.months + ' from ' + s.start, months + ' from ' + e + ' (' + why.slice(0, 120) + ')');
+    var fresh = findBy_(readTableFromSheet_('Assets'), 'AssetCode', a.AssetCode);
+    return { asset: assetView_(fresh, true), effective: e };
+  });
+}
+
+// ---------------------------------------------------------------- disposals
+
+function disposalView_(d, finance) {
+  var a = assetByCode_(d.AssetCode) || {};
+  var out = { DisposalId: d.DisposalId, AssetCode: d.AssetCode, AssetName: a.Name || '', Location: a.LocationId ? locName_(a.LocationId) : '',
+    Reason: d.Reason, Notes: d.Notes || '', Status: d.Status, RequestedAt: d.RequestedAt, RequestedBy: d.RequestedBy,
+    RequestedByName: userName_(d.RequestedBy), DecidedAt: d.DecidedAt || '', DecidedBy: d.DecidedBy || '', DecisionNote: d.DecisionNote || '' };
+  if (finance) {
+    ['DisposalDate', 'Proceeds', 'Cost', 'AccumDepr', 'Nbv', 'GainLoss'].forEach(function (k) { out[k] = d[k] === undefined ? '' : d[k]; });
+  }
+  return out;
+}
+
+function disposals_(user) {
+  var fin = isAdmin_(user);
+  var mine = myLocations_(user);
+  var rows = readTable_('Disposals').filter(function (d) {
+    if (fin) return true;
+    if (String(d.RequestedBy).toLowerCase() === user.Email) return true;
+    var a = assetByCode_(d.AssetCode);
+    return user.Role === 'Manager' && a && mine.indexOf(String(a.LocationId)) !== -1;
+  });
+  return { disposals: rows.map(function (d) { return disposalView_(d, fin); }).reverse() };
+}
+
+function createDisposal_(user, asset, reason, notes) {
+  if (DISPOSAL_REASONS.indexOf(reason) === -1) throw appError_('INVALID', 'Choose why the asset leaves: ' + DISPOSAL_REASONS.join(', ') + '.');
+  if (['Active', 'In maintenance', 'Missing'].indexOf(asset.Status) === -1) throw appError_('INVALID', 'Only an active asset can be disposed of.');
+  var rows = readTableFromSheet_('Disposals');
+  if (rows.some(function (d) { return d.AssetCode === asset.AssetCode && d.Status === 'Requested'; })) {
+    throw appError_('INVALID', 'This asset already has a disposal waiting for accounting.');
+  }
+  var rec = { DisposalId: nextId_(rows, 'DisposalId', 'DSP'), AssetCode: asset.AssetCode, Reason: reason, Notes: longText_('Notes', notes, 300),
+    Status: 'Requested', RequestedAt: now_(), RequestedBy: user.Email, UpdatedAt: now_(), UpdatedBy: user.Email };
+  appendRow_('Disposals', rec);
+  audit_(user.Email, 'Disposals', rec.DisposalId, 'create', 'Reason', '', reason + ' ' + asset.AssetCode);
+  return rec;
+}
+
+function requestDisposal_(user, code, reason, notes) {
+  var asset = assetByCode_(code);
+  if (!asset) throw appError_('NOT_FOUND', 'Asset not found.');
+  if (!canActOnAsset_(user, asset)) throw appError_('FORBIDDEN', 'You can ask to dispose only of assets at your locations.');
+  return withLock_(function () {
+    var rec = createDisposal_(user, asset, reason, notes);
+    notify_(usersWithRole_(['Accounting', 'Admin']).filter(function (e) { return e !== user.Email; }),
+      userName_(user.Email) + ' asks to dispose of ' + asset.Name + ' (' + asset.AssetCode + '): ' + reason + '.', '#/disposals', 'DisposalRequested');
+    return { disposal: disposalView_(rec, isAdmin_(user)) };
+  });
+}
+
+function executeDisposal_(user, rec, values) {
+  var asset = assetByCode_(rec.AssetCode);
+  if (!asset) throw appError_('NOT_FOUND', 'Asset not found.');
+  var date = String(values.date || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw appError_('INVALID', 'Enter the disposal date as YYYY-MM-DD.');
+  if (date > today_()) throw appError_('INVALID', 'The disposal date cannot be in the future.');
+  var m = date.slice(0, 7);
+  if (monthIdx_(m) < monthIdx_(cutoverMonth_())) throw appError_('INVALID', 'The date cannot be before ' + cutoverMonth_() + '.');
+  var runs = runsApproved_();
+  if (runs.length && monthIdx_(m) < monthIdx_(runs[runs.length - 1].Period)) {
+    throw appError_('INVALID', 'Depreciation is already approved after that date. Use a date in ' + runs[runs.length - 1].Period + ' or later, or ask an admin to reopen the month.');
+  }
+  var proceeds = values.proceeds === '' || values.proceeds === undefined ? 0 : Number(values.proceeds);
+  if (isNaN(proceeds) || proceeds < 0) throw appError_('INVALID', 'The sale proceeds must be zero or more.');
+  if (rec.Reason !== 'Sold' && proceeds > 0) throw appError_('INVALID', 'Proceeds are only for an asset that was sold.');
+  var cost = Number(asset.Cost) || 0;
+  var accum = accumAt_(asset, m, linesIndex_());
+  var nbv = round3_(cost - accum), gl = round3_(proceeds - nbv);
+  updateRow_('Assets', asset.__row, { Status: 'Disposed', DisposedAt: date, UpdatedAt: now_(), UpdatedBy: user.Email });
+  audit_(user.Email, 'Assets', asset.AssetCode, 'update', 'Status', asset.Status, 'Disposed');
+  var upd = { Status: 'Done', DisposalDate: date, Proceeds: round3_(proceeds), Cost: cost, AccumDepr: accum, Nbv: nbv, GainLoss: gl,
+    DecidedAt: now_(), DecidedBy: user.Email, DecisionNote: longText_('Note', values.note, 300), UpdatedAt: now_(), UpdatedBy: user.Email };
+  updateRow_('Disposals', rec.__row, upd);
+  audit_(user.Email, 'Disposals', rec.DisposalId, 'update', 'Status', 'Requested', 'Done');
+  return Object.assign({}, rec, upd);
+}
+
+function decideDisposal_(user, id, decision, values) {
+  requireAccounting_(user);
+  return withLock_(function () {
+    var rec = findBy_(readTableFromSheet_('Disposals'), 'DisposalId', String(id || ''));
+    if (!rec) throw appError_('NOT_FOUND', 'Disposal not found.');
+    if (rec.Status !== 'Requested') throw appError_('INVALID', 'This disposal has already been decided.');
+    var asset = assetByCode_(rec.AssetCode) || {};
+    var done;
+    if (decision === 'Reject') {
+      var note = longText_('Note', values.note, 300);
+      if (!String(note).trim()) throw appError_('INVALID', 'Write why it is rejected.');
+      updateRow_('Disposals', rec.__row, { Status: 'Rejected', DecidedAt: now_(), DecidedBy: user.Email, DecisionNote: note, UpdatedAt: now_(), UpdatedBy: user.Email });
+      audit_(user.Email, 'Disposals', rec.DisposalId, 'update', 'Status', 'Requested', 'Rejected');
+      done = Object.assign({}, rec, { Status: 'Rejected', DecidedAt: now_(), DecidedBy: user.Email, DecisionNote: note });
+      notify_(rec.RequestedBy, 'Disposal of ' + (asset.Name || rec.AssetCode) + ' was rejected: ' + note, '#/scan/' + rec.AssetCode, 'DisposalDecided');
+    } else if (decision === 'Approve') {
+      done = executeDisposal_(user, rec, values);
+      notify_(rec.RequestedBy, 'Disposal of ' + (asset.Name || rec.AssetCode) + ' was approved.', '#/scan/' + rec.AssetCode, 'DisposalDecided');
+    } else throw appError_('INVALID', 'Approve or reject.');
+    return { disposal: disposalView_(done, true) };
+  });
+}
+
+/** Accounting disposes of an asset directly, with no request first. */
+function disposeNow_(user, code, reason, values) {
+  requireAccounting_(user);
+  var asset = assetByCode_(code);
+  if (!asset) throw appError_('NOT_FOUND', 'Asset not found.');
+  return withLock_(function () {
+    var rec = createDisposal_(user, asset, reason, values.notes);
+    rec.__row = findBy_(readTableFromSheet_('Disposals'), 'DisposalId', rec.DisposalId).__row;
+    var done = executeDisposal_(user, rec, values);
+    return { disposal: disposalView_(done, true) };
+  });
+}
+
+// ------------------------------------------------------------------ journal
+
+function journal_(user, period) {
+  requireAccounting_(user);
+  var p = checkPeriod_(period);
+  var run = findBy_(runsApproved_(), 'Period', p);
+  if (!run) throw appError_('INVALID', 'Approve ' + p + ' before exporting its journal.');
+  var trackName = String(setting_('XeroTrackingName') || ''), tax = String(setting_('XeroTaxRate') || '');
+  var ccName = {};
+  readTable_('CostCenters').forEach(function (c) { ccName[c.CostCenterId] = c.Name; });
+  var narr = 'Depreciation ' + p, date = monthEnd_(p), out = [], problems = [];
+  function line(desc, account, amountMilli, tracking, what) {
+    if (!account) { problems.push(what); return; }
+    if (!amountMilli) return;
+    out.push({ Narration: narr, Date: date, Description: desc, AccountCode: account, TaxRate: tax, Amount: amountMilli / 1000,
+      TrackingName1: tracking ? trackName : '', TrackingOption1: tracking || '' });
+  }
+  readTable_('DeprAlloc').filter(function (r) { return String(r.Period) === p; }).forEach(function (r) {
+    line('Depreciation expense', r.ExpenseAccount, milli_(r.Amount), ccName[r.CostCenterId] || r.CostCenterId, 'a depreciation expense account on a category');
+  });
+  var acc = {};
+  readTable_('DeprLines').filter(function (r) { return String(r.Period) === p; }).forEach(function (r) {
+    if (!r.AccumAccount) problems.push('an accumulated depreciation account on a category');
+    acc[r.AccumAccount] = (acc[r.AccumAccount] || 0) + milli_(r.Amount);
+  });
+  Object.keys(acc).forEach(function (k) { line('Accumulated depreciation', k, -acc[k], '', 'an accumulated depreciation account on a category'); });
+  // Disposals dated in this month.
+  var cats = {}, t = { Locations: readTable_('Locations'), Departments: readTable_('Departments') };
+  readTable_('Categories').forEach(function (c) { cats[c.CategoryId] = c; });
+  readTable_('Disposals').filter(function (d) { return d.Status === 'Done' && String(d.DisposalDate).slice(0, 7) === p; }).forEach(function (d) {
+    var a = assetByCode_(d.AssetCode) || {};
+    var c = cats[a.CategoryId] || {};
+    var cc = costCentersFor_(a, t);
+    var track = !cc.whole && cc.ids.length === 1 ? (ccName[cc.ids[0]] || '') : '';
+    var desc = 'Disposal ' + d.AssetCode + ' ' + d.Reason;
+    line(desc + ' - cost', c.AssetAccount, -milli_(d.Cost), '', 'the asset account on a category');
+    line(desc + ' - accumulated depreciation', c.AccumDeprAccount, milli_(d.AccumDepr), '', 'an accumulated depreciation account on a category');
+    if (milli_(d.Proceeds) > 0) line(desc + ' - proceeds', setting_('DisposalProceedsAccount'), milli_(d.Proceeds), '', 'DisposalProceedsAccount in Settings');
+    line(desc + ' - ' + (Number(d.GainLoss) >= 0 ? 'gain' : 'loss'), setting_('DisposalGainLossAccount'), -milli_(d.GainLoss), track, 'DisposalGainLossAccount in Settings');
+  });
+  if (problems.length) {
+    var uniq = problems.filter(function (x, i) { return problems.indexOf(x) === i; });
+    throw appError_('INVALID', 'Fill in ' + uniq.join(', ') + ' first.');
+  }
+  var net = out.reduce(function (s, l) { return s + milli_(l.Amount); }, 0);
+  return { period: p, filename: 'Xero journal ' + p + '.csv', lines: out, balance: net / 1000 };
+}
+
+// ------------------------------------------------------------------ reports
+
+function registerReport_(user, period) {
+  if (!isFinance_(user)) throw appError_('FORBIDDEN', 'Only finance can see this.');
+  var last = runsApproved_();
+  var p = period ? String(period) : (last.length ? last[last.length - 1].Period : monthStr_(monthIdx_(cutoverMonth_()) - 1));
+  if (isNaN(monthIdx_(p))) throw appError_('INVALID', 'Choose a month like 2027-01.');
+  var cats = {}, lines = linesIndex_();
+  readTable_('Categories').forEach(function (c) { cats[c.CategoryId] = c; });
+  var rows = [], tot = { cost: 0, accum: 0, nbv: 0 };
+  readTable_('Assets').forEach(function (a) {
+    if (a.Status === 'Under review') return;
+    if (a.Status === 'Disposed' && String(a.DisposedAt || '').slice(0, 7) < p) return;
+    var cost = Number(a.Cost) || 0;
+    var accum = round3_(Math.min(cost, accumAt_(a, p, lines)));
+    var nbv = round3_(cost - accum), info = deprInfo_(a);
+    rows.push({ AssetCode: a.AssetCode, Name: a.Name, Category: (cats[a.CategoryId] || {}).Name || '', Location: locName_(a.LocationId),
+      Status: a.Status, PurchaseDate: a.PurchaseDate || '', Cost: cost, AccumDepr: accum, Nbv: nbv,
+      Monthly: info.ok ? info.monthly : '', MonthsLeft: info.ok ? info.months : '',
+      FullyDepreciated: cost > 0 && nbv <= salvage_() + 0.0005 });
+    tot.cost += cost; tot.accum += accum; tot.nbv += nbv;
+  });
+  return { period: p, rows: rows, totals: { cost: round3_(tot.cost), accum: round3_(tot.accum), nbv: round3_(tot.nbv) } };
+}
+
+/** Opening balances of the old register against a recalculation from each purchase date. */
+function openingCheck_(user) {
+  requireAccounting_(user);
+  var cutIdx = monthIdx_(cutoverMonth_()), salv = salvage_();
+  var rows = [];
+  readTable_('Assets').forEach(function (a) {
+    if (a.Status === 'Under review') return;
+    var cost = Number(a.Cost) || 0, life = Number(a.LifeMonths) || 0, pd = monthIdx_(String(a.PurchaseDate || '').slice(0, 7));
+    if (!(cost > 0) || !(life > 0) || isNaN(pd) || pd >= cutIdx) return;
+    var k = Math.min(Math.max(0, cutIdx - pd - 1), life);
+    var calc = round3_(Math.max(0, cost - salv) * k / life);
+    var booked = String(a.OpeningAccumDepr) === '' ? null : Number(a.OpeningAccumDepr);
+    rows.push({ AssetCode: a.AssetCode, Name: a.Name, PurchaseDate: a.PurchaseDate, Cost: cost, LifeMonths: life,
+      Booked: booked, Recalculated: calc, Difference: booked === null ? null : round3_(booked - calc),
+      Flag: booked !== null && Math.abs(booked - calc) > 1 });
+  });
+  return { rows: rows, flagged: rows.filter(function (r) { return r.Flag; }).length };
+}
