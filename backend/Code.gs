@@ -10,7 +10,7 @@
  * runs on another origin and cannot send Google cookies.
  */
 
-var APP_VERSION = '0.5.0';
+var APP_VERSION = '0.5.1';
 var TZ = 'Asia/Kuwait';
 
 var ROLES = ['Admin', 'Accounting', 'Management', 'Manager', 'Technician', 'CountTeam'];
@@ -619,6 +619,7 @@ function json_(obj) {
 
 /** Routes one request. Exposed separately from doPost for tests. */
 function handle_(req) {
+  MEMO_ = {};
   var identity = verifyToken_(req.token);
   ensureDataFixed_();
   var user = resolveUser_(identity);
@@ -2254,18 +2255,27 @@ function sheet_(name) {
  * Table reads are served from the script cache (10 minutes, cleared on every app write),
  * so most requests never open the spreadsheet. Big tables are split across cache keys.
  */
-var TABLE_TTL_SEC = 600;
+// Every write goes through the app and clears its table, so a long life is safe; it only saves the first slow read after a quiet spell.
+var TABLE_TTL_SEC = 21600;
 var CACHE_CHUNK = 90000;
 
+// One request reads each table at most once from the cache or the sheet; every later read in the same request comes from memory.
+var MEMO_ = {};
 function readTable_(name) {
-  var cached = cacheGetJson_('tbl_' + name);
-  if (cached) return cached;
-  var rows = readTableFromSheet_(name);
-  cachePutJson_('tbl_' + name, rows, TABLE_TTL_SEC);
-  return rows;
+  var s = MEMO_[name];
+  if (s === undefined) {
+    s = cacheGetString_('tbl_' + name);
+    if (s === null) {
+      s = JSON.stringify(readTableFromSheet_(name));
+      cachePutString_('tbl_' + name, s, TABLE_TTL_SEC);
+    }
+    MEMO_[name] = s;
+  }
+  return JSON.parse(s);
 }
 
 function invalidate_(name) {
+  delete MEMO_[name];
   var cache = CacheService.getScriptCache();
   var n = Number(cache.get('tbl_' + name + '_n') || 0);
   var keys = ['tbl_' + name + '_n'];
@@ -2273,8 +2283,8 @@ function invalidate_(name) {
   cache.removeAll(keys);
 }
 
-function cachePutJson_(key, value, ttl) {
-  var s = JSON.stringify(value);
+function cachePutJson_(key, value, ttl) { cachePutString_(key, JSON.stringify(value), ttl); }
+function cachePutString_(key, s, ttl) {
   var parts = Math.ceil(s.length / CACHE_CHUNK) || 1;
   if (parts > 50) return; // too large to cache; read from the sheet instead
   var map = {};
@@ -2283,7 +2293,7 @@ function cachePutJson_(key, value, ttl) {
   CacheService.getScriptCache().putAll(map, ttl);
 }
 
-function cacheGetJson_(key) {
+function cacheGetString_(key) {
   var cache = CacheService.getScriptCache();
   var n = Number(cache.get(key + '_n') || 0);
   if (!n) return null;
@@ -2295,6 +2305,11 @@ function cacheGetJson_(key) {
     if (got[keys[j]] === undefined || got[keys[j]] === null) return null;
     s += got[keys[j]];
   }
+  return s;
+}
+function cacheGetJson_(key) {
+  var s = cacheGetString_(key);
+  if (s === null) return null;
   try { return JSON.parse(s); } catch (e) { return null; }
 }
 

@@ -153,8 +153,12 @@
       var saved = JSON.parse(sessionStorage.getItem(BOOT_KEY) || 'null');
       if (saved && saved.user) { applyBoot(saved); route(); shown = true; }
     } catch (e) { /* ignore */ }
+    var savedWork = JSON.stringify(state.work || null);
     api('bootstrap').then(function (boot) {
       applyBoot(boot);
+      state.bootAt = Date.now();
+      var onHome = location.hash.replace(/^#\/?/, '').split('/')[0] === 'home' || location.hash === '';
+      if (shown && onHome && JSON.stringify(state.work) !== savedWork) { shown = false; }
       try { sessionStorage.setItem(BOOT_KEY, JSON.stringify(boot)); } catch (e) {}
       if (!shown || !document.querySelector('.drawer')) route();
     }).catch(function (e) {
@@ -1995,6 +1999,8 @@
   }
 
   function loadWork() {
+    // The sign-in call has just brought the work lists; no need to ask again for a few seconds.
+    if (state.bootAt && Date.now() - state.bootAt < 8000) { state.bootAt = 0; return Promise.resolve(state.work); }
     return api('work').then(function (w) { state.work = w; return w; }).catch(function () { return state.work; });
   }
 
