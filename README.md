@@ -68,3 +68,7 @@ Transfer the sheet (with its bound script) to the new owner, redeploy the web ap
 3. Operations: scan and search, maintenance, transfers, fast stock count, notifications. In-app part done; e-mail and scheduled jobs next.
 4. Accounting: depreciation, Xero journals, disposals. Done.
 5. Dashboard.
+
+## Dashboard (phase 5, in progress)
+
+A separate page, `app/dashboard.html`, for people with the Dashboard access flag (Users table). The backend action `dashOverview` returns count, cost and net book value of tangible assets in use (not disposed, not under review, not intangible), as at the last approved month, split by location, category, brand and department. Tests: `node test/phase5.test.js`, `python3 test/ui_phase5.py`. More pages follow.

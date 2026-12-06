@@ -10,7 +10,7 @@
  * runs on another origin and cannot send Google cookies.
  */
 
-var APP_VERSION = '0.4.0';
+var APP_VERSION = '0.5.0';
 var TZ = 'Asia/Kuwait';
 
 var ROLES = ['Admin', 'Accounting', 'Management', 'Manager', 'Technician', 'CountTeam'];
@@ -671,6 +671,7 @@ function handle_(req) {
     case 'disposeNow': return disposeNow_(user, p.code, p.reason, p.values || {});
     case 'registerReport': return registerReport_(user, p.period);
     case 'openingCheck': return openingCheck_(user);
+    case 'dashOverview': return dashOverview_(user);
     default: throw appError_('BAD_REQUEST', 'Unknown action.');
   }
 }
@@ -3064,4 +3065,52 @@ function openingCheck_(user) {
       Flag: booked !== null && Math.abs(booked - calc) > 1 });
   });
   return { rows: rows, flagged: rows.filter(function (r) { return r.Flag; }).length };
+}
+
+
+// ----- Phase 5: dashboard, Overview page (tangible assets only)
+
+function requireDashboard_(user) {
+  if (!truthy_(user.DashboardAccess)) throw appError_('FORBIDDEN', 'You do not have access to the dashboard.');
+}
+
+/** Count, cost and book value of tangible assets in use, split by location, category, brand and department. */
+function dashOverview_(user) {
+  requireDashboard_(user);
+  var last = runsApproved_();
+  var p = last.length ? last[last.length - 1].Period : monthStr_(monthIdx_(cutoverMonth_()) - 1);
+  var lines = linesIndex_();
+  var cats = {}, brands = {}, deps = {};
+  readTable_('Categories').forEach(function (c) { cats[c.CategoryId] = c; });
+  readTable_('Brands').forEach(function (b) { brands[b.BrandId] = b.Name; });
+  readTable_('Departments').forEach(function (d) { deps[d.DepartmentId] = d.Name; });
+  var split = { location: {}, category: {}, brand: {}, department: {} };
+  var tot = { count: 0, cost: 0, nbv: 0 }, excluded = { underReview: 0, intangible: 0, noCost: 0 };
+  function add(dim, key, name, cost, nbv) {
+    var o = split[dim][key] || (split[dim][key] = { name: name, count: 0, cost: 0, nbv: 0 });
+    o.count += 1; o.cost += cost; o.nbv += nbv;
+  }
+  readTable_('Assets').forEach(function (a) {
+    if (a.Status === 'Disposed') return;
+    if (a.Status === 'Under review') { excluded.underReview += 1; return; }
+    var cat = cats[a.CategoryId];
+    if (cat && cat.AssetKind === 'Intangible') { excluded.intangible += 1; return; }
+    var cost = Number(a.Cost) || 0;
+    if (!cost) excluded.noCost += 1;
+    var nbv = cost - Math.min(cost, accumAt_(a, p, lines));
+    add('location', a.LocationId || '-', a.LocationId ? locName_(a.LocationId) : 'No location', cost, nbv);
+    add('category', a.CategoryId || '-', cat ? cat.Name : 'No category', cost, nbv);
+    add('brand', a.BrandId || '-', a.BrandId ? (brands[a.BrandId] || a.BrandId) : 'No brand', cost, nbv);
+    add('department', a.DepartmentId || '-', a.DepartmentId ? (deps[a.DepartmentId] || a.DepartmentId) : 'No department', cost, nbv);
+    tot.count += 1; tot.cost += cost; tot.nbv += nbv;
+  });
+  var out = {};
+  Object.keys(split).forEach(function (dim) {
+    out[dim] = Object.keys(split[dim]).map(function (k) {
+      var o = split[dim][k];
+      return { name: o.name, count: o.count, cost: round3_(o.cost), nbv: round3_(o.nbv) };
+    }).sort(function (x, y) { return y.nbv - x.nbv; });
+  });
+  return { asOf: p, totals: { count: tot.count, cost: round3_(tot.cost), accum: round3_(tot.cost - tot.nbv), nbv: round3_(tot.nbv) },
+    split: out, excluded: excluded };
 }

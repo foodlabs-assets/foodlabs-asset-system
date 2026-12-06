@@ -180,6 +180,7 @@
     if (u.canAdmin) items = items.concat([['labels', 'Labels'], ['matching', 'Matching'], ['recon', 'Reconciliation'], ['accounting', 'Depreciation'], ['disposals', 'Disposals'], ['admin', 'Admin']]);
     else if (u.role === 'Manager') items.push(['disposals', 'Disposals']);
     var nav = items.map(function (it) { return h('a', { href: '#/' + it[0], class: active === it[0] ? 'active' : '', text: it[1] }); });
+    if (u.dashboardAccess) nav.push(h('a', { href: 'dashboard.html', text: 'Dashboard' }));
     root.appendChild(h('header', { class: 'topbar' },
       h('div', { class: 'brand' }, h('img', { src: 'assets/icon.svg', alt: '' }), h('span', { text: 'Foodlabs Assets' })),
       h('nav', null, nav),

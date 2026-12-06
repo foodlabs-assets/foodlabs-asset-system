@@ -1,6 +1,6 @@
 // Network first, cached copy only when offline. Data calls go to the backend and are never cached.
-var CACHE = 'fas-shell-v8';
-var SHELL = ['./', 'index.html', 'config.js', 'assets/app.js', 'assets/styles.css', 'assets/icon.svg', 'manifest.webmanifest'];
+var CACHE = 'fas-shell-v9';
+var SHELL = ['./', 'index.html', 'config.js', 'assets/app.js', 'dashboard.html', 'assets/dashboard.js', 'assets/dashboard.css', 'assets/styles.css', 'assets/icon.svg', 'manifest.webmanifest'];
 
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(SHELL); }).then(function () { return self.skipWaiting(); }));
