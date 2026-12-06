@@ -69,6 +69,6 @@ Transfer the sheet (with its bound script) to the new owner, redeploy the web ap
 4. Accounting: depreciation, Xero journals, disposals. Done.
 5. Dashboard.
 
-## Dashboard (phase 5, in progress)
+## Dashboard (phase 5)
 
-A separate page, `app/dashboard.html`, for people with the Dashboard access flag (Users table). The backend action `dashOverview` returns count, cost and net book value of tangible assets in use (not disposed, not under review, not intangible), as at the last approved month, split by location, category, brand and department. Tests: `node test/phase5.test.js`, `python3 test/ui_phase5.py`. More pages follow.
+A separate page, `app/dashboard.html`, for people with the Dashboard access flag (Users table). Seven pages, each fed by one backend action: Overview (`dashOverview`), Depreciation (`dashDepr`), Locations (`dashLocation`), Maintenance (`dashMaintenance`), Stock count (`dashCount`), Transfers (`dashTransfers`), Data quality (`dashQuality`). Numbers are for tangible assets, except the Depreciation page, which also includes intangibles and fit-out. The month shown is the last approved depreciation month (before the first approved month, the opening balance month). Every table has an Export button (CSV, opens in Excel). Tests: `node test/phase5.test.js`, `python3 test/ui_phase5.py`.

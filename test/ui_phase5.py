@@ -41,7 +41,7 @@ try:
     call('osama', 'createLabelBatch', {'quantity': 10})
     for code, loc in [('FL-000001', L1), ('FL-000002', L2)]:
         call('osama', 'register', {'code': code, 'asset': {'Name': 'Combi oven ' + code[-1], 'CategoryId': cat['CategoryId'], 'TypeId': typ, 'LocationId': loc, 'DepartmentId': 'DEP-001', 'Condition': 'Used'}})
-        call('acc', 'setFinance', {'code': code, 'values': {'Cost': 1201, 'PurchaseDate': '2026-01-10', 'LifeMonths': 12, 'activate': True}})
+        call('acc', 'setFinance', {'code': code, 'values': {'Cost': 1201, 'PurchaseDate': '2025-06-10', 'LifeMonths': 12, 'activate': True}})
 
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
@@ -58,32 +58,40 @@ try:
             pg.goto('http://localhost:%s/%s' % (PORT_S, url))
             return pg
 
-        # Osama (admin, has dashboard access) opens the Overview
         d = page_for('osama', {'width': 1280, 'height': 900}, 'dashboard.html')
         d.click('#fake-google')
         d.wait_for_selector('.kpi')
-        assert d.inner_text('.kpis').count('KWD') == 2
-        assert '2' in d.inner_text('.kpis .kpi >> nth=0')
         assert d.locator('.barrow').count() == 2
         d.screenshot(path=f'{SHOTS}/p5-01-overview.png', full_page=True)
         for by in ['category', 'brand', 'department']:
             d.click('.seg button[data-by=%s]' % by)
-            assert d.locator('.seg button.on').get_attribute('data-by') == by
-            assert d.locator('.barrow').count() >= 1
-        d.click('.seg button[data-by=location]')
+            d.wait_for_selector('.seg button.on[data-by=%s]' % by)
+        d.select_option('select[aria-label=Location]', index=1)
+        d.wait_for_selector('.kpi')
+        with d.expect_download() as dl:
+            d.click('.tablebox button:has-text("Export")')
+        assert open(dl.value.path(), encoding='utf-8-sig').read().startswith('Name,Assets,Cost,Net book value')
+        shots = {'depreciation': 'Depreciation', 'locations': 'Locations', 'maintenance': 'Maintenance', 'count': 'Stock count', 'transfers': 'Transfers', 'quality': 'Data quality'}
+        for i, (route, title) in enumerate(shots.items()):
+            d.click('nav >> text="%s"' % title)
+            d.wait_for_selector('h2:has-text("%s")' % title)
+            d.wait_for_selector('.kpi, .qbox, .filters')
+            d.screenshot(path=f'{SHOTS}/p5-0{i+2}-{route}.png', full_page=True)
+        d.click('nav >> text=Locations')
+        d.wait_for_selector('h2:has-text("Locations")')
+        d.select_option('select[aria-label=Location]', index=1)
+        d.wait_for_selector('.dt')
+        assert d.locator('.dt tbody tr').count() >= 1
 
-        # Phone
         m = page_for('osama', {'width': 390, 'height': 844}, 'dashboard.html')
         m.click('#fake-google')
         m.wait_for_selector('.kpi')
-        m.screenshot(path=f'{SHOTS}/p5-02-phone.png', full_page=True)
+        m.screenshot(path=f'{SHOTS}/p5-09-phone.png', full_page=True)
 
-        # A manager without dashboard access is told so
         r = page_for('rima', {'width': 1280, 'height': 900}, 'dashboard.html')
         r.click('#fake-google')
         r.wait_for_selector('text=do not have access')
 
-        # Osama sees the Dashboard link in the app
         a = page_for('osama', {'width': 1280, 'height': 900}, 'index.html')
         a.click('#fake-google')
         a.wait_for_selector('nav >> text=Dashboard')

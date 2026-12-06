@@ -671,7 +671,13 @@ function handle_(req) {
     case 'disposeNow': return disposeNow_(user, p.code, p.reason, p.values || {});
     case 'registerReport': return registerReport_(user, p.period);
     case 'openingCheck': return openingCheck_(user);
-    case 'dashOverview': return dashOverview_(user);
+    case 'dashOverview': return dashOverview_(user, p);
+    case 'dashDepr': return dashDepr_(user, p);
+    case 'dashLocation': return dashLocation_(user, p);
+    case 'dashMaintenance': return dashMaintenance_(user, p);
+    case 'dashCount': return dashCount_(user);
+    case 'dashTransfers': return dashTransfers_(user);
+    case 'dashQuality': return dashQuality_(user);
     default: throw appError_('BAD_REQUEST', 'Unknown action.');
   }
 }
@@ -3068,41 +3074,76 @@ function openingCheck_(user) {
 }
 
 
-// ----- Phase 5: dashboard, Overview page (tangible assets only)
+// ----- Phase 5: dashboard (access: Users.DashboardAccess)
 
 function requireDashboard_(user) {
   if (!truthy_(user.DashboardAccess)) throw appError_('FORBIDDEN', 'You do not have access to the dashboard.');
 }
-
-/** Count, cost and book value of tangible assets in use, split by location, category, brand and department. */
-function dashOverview_(user) {
-  requireDashboard_(user);
+function dayDiff_(a, b) {
+  var x = new Date(String(a).replace(' ', 'T')), y = new Date(String(b).replace(' ', 'T'));
+  if (isNaN(x) || isNaN(y)) return null;
+  return (y - x) / 86400000;
+}
+/** The month the dashboard reports on: the last approved month, else the opening balance month before cutover. */
+function dashPeriod_(asOf) {
   var last = runsApproved_();
-  var p = last.length ? last[last.length - 1].Period : monthStr_(monthIdx_(cutoverMonth_()) - 1);
-  var lines = linesIndex_();
-  var cats = {}, brands = {}, deps = {};
-  readTable_('Categories').forEach(function (c) { cats[c.CategoryId] = c; });
-  readTable_('Brands').forEach(function (b) { brands[b.BrandId] = b.Name; });
-  readTable_('Departments').forEach(function (d) { deps[d.DepartmentId] = d.Name; });
+  var months = [], first = monthIdx_(cutoverMonth_()) - 1;
+  var end = last.length ? monthIdx_(last[last.length - 1].Period) : first;
+  for (var i = end; i >= first; i--) months.push(monthStr_(i));
+  var p = asOf && months.indexOf(String(asOf)) !== -1 ? String(asOf) : months[0];
+  return { p: p, prev: monthStr_(monthIdx_(p) - 1), months: months };
+}
+function dashLookups_() {
+  var o = { cats: {}, brands: {}, deps: {}, locs: {} };
+  readTable_('Categories').forEach(function (c) { o.cats[c.CategoryId] = c; });
+  readTable_('Brands').forEach(function (b) { o.brands[b.BrandId] = b.Name; });
+  readTable_('Departments').forEach(function (d) { o.deps[d.DepartmentId] = d.Name; });
+  readTable_('Locations').forEach(function (l) { o.locs[l.LocationId] = l; });
+  return o;
+}
+function dashLocName_(lk, id) { return id ? (lk.locs[id] ? locName_(id) : id) : 'No location'; }
+function nbvAt_(a, p, lines) {
+  var cost = Number(a.Cost) || 0;
+  return cost - Math.min(cost, accumAt_(a, p, lines));
+}
+/** Was the asset in the books at the end of month p (bought by then, not disposed by then)? */
+function inBooksAt_(a, p) {
+  if (a.Status === 'Under review') return false;
+  var bought = String(a.PurchaseDate || '').slice(0, 7);
+  if (bought && bought > p) return false;
+  if (a.Status === 'Disposed' && String(a.DisposedAt || '').slice(0, 7) <= p) return false;
+  return true;
+}
+
+/** Overview: count, cost and book value of tangible assets in use, with filters and a month-on-month comparison. */
+function dashOverview_(user, q) {
+  requireDashboard_(user);
+  q = q || {};
+  var per = dashPeriod_(q.asOf), lk = dashLookups_(), lines = linesIndex_();
   var split = { location: {}, category: {}, brand: {}, department: {} };
-  var tot = { count: 0, cost: 0, nbv: 0 }, excluded = { underReview: 0, intangible: 0, noCost: 0 };
+  var cur = { count: 0, cost: 0, nbv: 0 }, prev = { count: 0, nbv: 0 };
+  var excluded = { underReview: 0, intangible: 0, noCost: 0 };
   function add(dim, key, name, cost, nbv) {
     var o = split[dim][key] || (split[dim][key] = { name: name, count: 0, cost: 0, nbv: 0 });
     o.count += 1; o.cost += cost; o.nbv += nbv;
   }
   readTable_('Assets').forEach(function (a) {
-    if (a.Status === 'Disposed') return;
+    var cat = lk.cats[a.CategoryId];
     if (a.Status === 'Under review') { excluded.underReview += 1; return; }
-    var cat = cats[a.CategoryId];
-    if (cat && cat.AssetKind === 'Intangible') { excluded.intangible += 1; return; }
+    if (cat && cat.AssetKind === 'Intangible') { if (a.Status !== 'Disposed') excluded.intangible += 1; return; }
+    if (q.locationId && a.LocationId !== q.locationId) return;
+    if (q.categoryId && a.CategoryId !== q.categoryId) return;
+    if (q.brandId && a.BrandId !== q.brandId) return;
     var cost = Number(a.Cost) || 0;
+    if (inBooksAt_(a, per.prev)) { prev.count += 1; prev.nbv += nbvAt_(a, per.prev, lines); }
+    if (!inBooksAt_(a, per.p)) return;
     if (!cost) excluded.noCost += 1;
-    var nbv = cost - Math.min(cost, accumAt_(a, p, lines));
-    add('location', a.LocationId || '-', a.LocationId ? locName_(a.LocationId) : 'No location', cost, nbv);
+    var nbv = nbvAt_(a, per.p, lines);
+    add('location', a.LocationId || '-', dashLocName_(lk, a.LocationId), cost, nbv);
     add('category', a.CategoryId || '-', cat ? cat.Name : 'No category', cost, nbv);
-    add('brand', a.BrandId || '-', a.BrandId ? (brands[a.BrandId] || a.BrandId) : 'No brand', cost, nbv);
-    add('department', a.DepartmentId || '-', a.DepartmentId ? (deps[a.DepartmentId] || a.DepartmentId) : 'No department', cost, nbv);
-    tot.count += 1; tot.cost += cost; tot.nbv += nbv;
+    add('brand', a.BrandId || '-', a.BrandId ? (lk.brands[a.BrandId] || a.BrandId) : 'No brand', cost, nbv);
+    add('department', a.DepartmentId || '-', a.DepartmentId ? (lk.deps[a.DepartmentId] || a.DepartmentId) : 'No department', cost, nbv);
+    cur.count += 1; cur.cost += cost; cur.nbv += nbv;
   });
   var out = {};
   Object.keys(split).forEach(function (dim) {
@@ -3111,6 +3152,221 @@ function dashOverview_(user) {
       return { name: o.name, count: o.count, cost: round3_(o.cost), nbv: round3_(o.nbv) };
     }).sort(function (x, y) { return y.nbv - x.nbv; });
   });
-  return { asOf: p, totals: { count: tot.count, cost: round3_(tot.cost), accum: round3_(tot.cost - tot.nbv), nbv: round3_(tot.nbv) },
-    split: out, excluded: excluded };
+  return { asOf: per.p, months: per.months, previous: per.prev,
+    totals: { count: cur.count, cost: round3_(cur.cost), accum: round3_(cur.cost - cur.nbv), nbv: round3_(cur.nbv) },
+    before: { count: prev.count, nbv: round3_(prev.nbv) },
+    split: out, excluded: excluded,
+    options: { locations: readTable_('Locations').map(function (l) { return { id: l.LocationId, name: locName_(l.LocationId) }; }),
+      categories: Object.keys(lk.cats).map(function (k) { return { id: k, name: lk.cats[k].Name }; }),
+      brands: Object.keys(lk.brands).map(function (k) { return { id: k, name: lk.brands[k] }; }) } };
+}
+
+/** Depreciation: roll-forward from the opening balance to the month, monthly charge by account, fully depreciated assets. Includes intangibles. */
+function dashDepr_(user, q) {
+  requireDashboard_(user);
+  q = q || {};
+  var per = dashPeriod_(q.asOf), lines = linesIndex_(), lk = dashLookups_();
+  var open = monthStr_(monthIdx_(cutoverMonth_()) - 1);
+  var from = monthStr_(monthIdx_(open) + 1);
+  var r = { opening: 0, additions: 0, disposals: 0, depreciation: 0, closing: 0 }, full = [];
+  var assets = readTable_('Assets').filter(function (a) { return a.Status !== 'Under review'; });
+  assets.forEach(function (a) {
+    var cost = Number(a.Cost) || 0;
+    if (inBooksAt_(a, open)) r.opening += nbvAt_(a, open, lines);
+    var bought = String(a.PurchaseDate || '').slice(0, 7);
+    if (bought > open && bought <= per.p) r.additions += cost;
+    if (a.Status === 'Disposed') {
+      var d = String(a.DisposedAt || '').slice(0, 7);
+      if (d > open && d <= per.p) r.disposals += nbvAt_(a, monthStr_(monthIdx_(d) - 1), lines);
+    }
+    if (inBooksAt_(a, per.p)) {
+      var nbv = nbvAt_(a, per.p, lines);
+      r.closing += nbv;
+      if (cost > 0 && nbv <= salvage_() + 0.0005) full.push({ code: a.AssetCode, name: a.Name, location: dashLocName_(lk, a.LocationId), cost: cost,
+        category: (lk.cats[a.CategoryId] || {}).Name || '' });
+    }
+  });
+  var byMonth = {}, byAccount = {};
+  readTable_('DeprLines').forEach(function (l) {
+    var m = String(l.Period); if (m < from || m > per.p) return;
+    var amt = Number(l.Amount) || 0;
+    r.depreciation += amt;
+    var o = byMonth[m] || (byMonth[m] = {});
+    var acct = String(l.ExpenseAccount || 'No account');
+    o[acct] = (o[acct] || 0) + amt; byAccount[acct] = true;
+  });
+  var months = Object.keys(byMonth).sort().map(function (m) {
+    var tot = 0; Object.keys(byMonth[m]).forEach(function (k) { tot += byMonth[m][k]; });
+    return { period: m, total: round3_(tot), byAccount: byMonth[m] };
+  });
+  var calc = r.opening + r.additions - r.disposals - r.depreciation;
+  var kinds = { Tangible: 0, Intangible: 0 };
+  assets.forEach(function (a) { if (inBooksAt_(a, per.p)) { var c = lk.cats[a.CategoryId]; kinds[c && c.AssetKind === 'Intangible' ? 'Intangible' : 'Tangible'] += nbvAt_(a, per.p, lines); } });
+  return { asOf: per.p, months: per.months, from: from,
+    rollForward: { opening: round3_(r.opening), additions: round3_(r.additions), disposals: round3_(r.disposals),
+      depreciation: round3_(r.depreciation), closing: round3_(r.closing), check: round3_(calc - r.closing) },
+    byMonth: months, accounts: Object.keys(byAccount).sort(),
+    kinds: { tangible: round3_(kinds.Tangible), intangible: round3_(kinds.Intangible) },
+    fullyDepreciated: full.sort(function (x, y) { return y.cost - x.cost; }) };
+}
+
+/** Locations: one location's assets with values and status, optionally against a second location. */
+function dashLocation_(user, q) {
+  requireDashboard_(user);
+  q = q || {};
+  var per = dashPeriod_(q.asOf), lines = linesIndex_(), lk = dashLookups_();
+  var year = per.p.slice(0, 4);
+  var maint = {};
+  readTable_('Maintenance').forEach(function (m) {
+    if (m.Status !== 'Closed' || String(m.ClosedAt || '').slice(0, 4) !== year) return;
+    maint[m.LocationId] = (maint[m.LocationId] || 0) + (Number(m.Cost) || 0);
+  });
+  function one(locId) {
+    if (!locId) return null;
+    var rows = [], t = { count: 0, nbv: 0, missing: 0 };
+    readTable_('Assets').forEach(function (a) {
+      if (a.LocationId !== locId || !inBooksAt_(a, per.p)) return;
+      var cat = lk.cats[a.CategoryId];
+      if (cat && cat.AssetKind === 'Intangible') return;
+      var nbv = round3_(nbvAt_(a, per.p, lines));
+      rows.push({ code: a.AssetCode, name: a.Name, category: cat ? cat.Name : '', status: a.Status, nbv: nbv, cost: Number(a.Cost) || 0,
+        hasPhoto: splitIds_(a.Photos).length > 0 });
+      t.count += 1; t.nbv += nbv; if (a.Status === 'Missing') t.missing += 1;
+    });
+    rows.sort(function (x, y) { return y.nbv - x.nbv; });
+    return { id: locId, name: dashLocName_(lk, locId), count: t.count, nbv: round3_(t.nbv), missing: t.missing,
+      maintenance: round3_(maint[locId] || 0), rows: rows };
+  }
+  return { asOf: per.p, months: per.months, a: one(q.locationId), b: one(q.compareId),
+    locations: readTable_('Locations').map(function (l) { return { id: l.LocationId, name: locName_(l.LocationId) }; }) };
+}
+
+/** Maintenance: open requests and their age, cost by category, location and asset, repair time per technician, repairs against value. */
+function dashMaintenance_(user, q) {
+  requireDashboard_(user);
+  q = q || {};
+  var lk = dashLookups_(), lines = linesIndex_(), per = dashPeriod_(q.asOf);
+  var year = String(today_()).slice(0, 4);
+  var assets = {}; readTable_('Assets').forEach(function (a) { assets[a.AssetCode] = a; });
+  var open = [], cost = { category: {}, location: {}, asset: {} }, tech = {}, total = 0;
+  readTable_('Maintenance').forEach(function (m) {
+    var a = assets[m.AssetCode] || {};
+    if (m.Status === 'Open' || m.Status === 'In progress' || m.Status === 'Work done') {
+      open.push({ id: m.RequestId, code: m.AssetCode, name: a.Name || '', location: dashLocName_(lk, m.LocationId), type: m.Type, status: m.Status,
+        requestedAt: String(m.RequestedAt || '').slice(0, 10), days: Math.floor(dayDiff_(m.RequestedAt, today_() + ' 00:00:00') || 0) });
+    }
+    if (m.WorkDoneAt && m.RequestedAt) {
+      var d = dayDiff_(m.RequestedAt, m.WorkDoneAt);
+      if (d !== null) { var t = tech[m.Technician || 'Not set'] || (tech[m.Technician || 'Not set'] = { n: 0, days: 0 }); t.n += 1; t.days += d; }
+    }
+    if (m.Status === 'Closed' && String(m.ClosedAt || '').slice(0, 4) === year) {
+      var c = Number(m.Cost) || 0; total += c;
+      var cn = (lk.cats[a.CategoryId] || {}).Name || 'No category', ln = dashLocName_(lk, m.LocationId);
+      cost.category[cn] = (cost.category[cn] || 0) + c; cost.location[ln] = (cost.location[ln] || 0) + c;
+      cost.asset[m.AssetCode] = (cost.asset[m.AssetCode] || 0) + c;
+    }
+  });
+  function list(o) { return Object.keys(o).map(function (k) { return { name: k, cost: round3_(o[k]) }; }).sort(function (x, y) { return y.cost - x.cost; }); }
+  var near = [];
+  Object.keys(cost.asset).forEach(function (code) {
+    var a = assets[code]; if (!a || a.Status === 'Disposed') return;
+    var nbv = nbvAt_(a, per.p, lines), c = cost.asset[code];
+    if (c > 0 && nbv > 0 && c / nbv >= 0.5) near.push({ code: code, name: a.Name, location: dashLocName_(lk, a.LocationId), repairs: round3_(c), nbv: round3_(nbv), share: Math.round(c / nbv * 100) });
+    else if (c > 0 && nbv <= 0) near.push({ code: code, name: a.Name, location: dashLocName_(lk, a.LocationId), repairs: round3_(c), nbv: 0, share: null });
+  });
+  near.sort(function (x, y) { return (y.share === null ? 1e9 : y.share) - (x.share === null ? 1e9 : x.share); });
+  var all = 0, n = 0; Object.keys(tech).forEach(function (k) { all += tech[k].days; n += tech[k].n; });
+  return { year: year, openCount: open.length, older: open.filter(function (o) { return o.days > 7; }).length,
+    costYear: round3_(total), avgDays: n ? Math.round(all / n * 10) / 10 : null,
+    open: open.sort(function (x, y) { return y.days - x.days; }),
+    costByCategory: list(cost.category), costByLocation: list(cost.location), costByAsset: list(cost.asset).slice(0, 15),
+    technicians: Object.keys(tech).map(function (k) { return { name: k, requests: tech[k].n, avgDays: Math.round(tech[k].days / tech[k].n * 10) / 10 }; }),
+    nearValue: near };
+}
+
+/** Stock count: share counted, assets not scanned for a long time, missing assets and assets found away from their recorded location. */
+function dashCount_(user) {
+  requireDashboard_(user);
+  var lk = dashLookups_(), today = today_();
+  var cutoff3 = monthStr_(monthIdx_(String(today).slice(0, 7)) - 3), cutoff6 = monthStr_(monthIdx_(String(today).slice(0, 7)) - 6);
+  var locs = {}, total = 0, counted = 0, stale = 0, missing = 0, staleList = [], missingList = [];
+  readTable_('Assets').forEach(function (a) {
+    if (a.Status === 'Disposed' || a.Status === 'Under review') return;
+    var cat = lk.cats[a.CategoryId];
+    if (cat && cat.AssetKind === 'Intangible') return;
+    var o = locs[a.LocationId || '-'] || (locs[a.LocationId || '-'] = { name: dashLocName_(lk, a.LocationId), assets: 0, counted: 0 });
+    var last = String(a.LastCountAt || '').slice(0, 7);
+    o.assets += 1; total += 1;
+    if (last && last >= cutoff3) { o.counted += 1; counted += 1; }
+    if (!last || last < cutoff6) { stale += 1; if (staleList.length < 100) staleList.push({ code: a.AssetCode, name: a.Name, location: dashLocName_(lk, a.LocationId), last: String(a.LastCountAt || '').slice(0, 10) }); }
+    if (a.Status === 'Missing') { missing += 1; missingList.push({ code: a.AssetCode, name: a.Name, location: dashLocName_(lk, a.LocationId), since: String(a.MissingSince || '').slice(0, 10) }); }
+  });
+  var lastCount = {};
+  var elsewhere = [];
+  var assets = {}; readTable_('Assets').forEach(function (a) { assets[a.AssetCode] = a; });
+  readTable_('Counts').filter(function (c) { return c.Status === 'Finished'; }).forEach(function (c) {
+    var f = String(c.FinishedAt || '').slice(0, 10);
+    if (!lastCount[c.LocationId] || f > lastCount[c.LocationId]) lastCount[c.LocationId] = f;
+    splitIds_(c.Elsewhere).forEach(function (code) {
+      var a = assets[code]; if (!a) return;
+      elsewhere.push({ code: code, name: a.Name, recorded: dashLocName_(lk, a.LocationId), found: dashLocName_(lk, c.LocationId), date: f });
+    });
+  });
+  var byLoc = Object.keys(locs).map(function (k) {
+    var o = locs[k];
+    return { name: o.name, assets: o.assets, counted: o.counted, share: o.assets ? Math.round(o.counted / o.assets * 100) : 0, last: lastCount[k] || '' };
+  }).sort(function (x, y) { return x.share - y.share; });
+  return { total: total, counted: counted, share: total ? Math.round(counted / total * 100) : 0, stale: stale, missing: missing,
+    byLocation: byLoc, stale6: staleList, missingList: missingList, elsewhere: elsewhere.reverse().slice(0, 100) };
+}
+
+/** Transfers: waiting for receipt, completed this month, time to receive, history. */
+function dashTransfers_(user) {
+  requireDashboard_(user);
+  var lk = dashLookups_(), today = today_(), month = String(today).slice(0, 7);
+  var assets = {}; readTable_('Assets').forEach(function (a) { assets[a.AssetCode] = a; });
+  var waiting = [], history = [], done = 0, days = 0, n = 0;
+  readTable_('Transfers').forEach(function (t) {
+    var a = assets[t.AssetCode] || {};
+    var row = { id: t.TransferId, code: t.AssetCode, name: a.Name || '', from: dashLocName_(lk, t.FromLocationId), to: dashLocName_(lk, t.ToLocationId),
+      requestedAt: String(t.RequestedAt || '').slice(0, 10), receivedAt: String(t.ReceivedAt || '').slice(0, 10), status: t.Status };
+    if (t.Status === 'Awaiting receipt') {
+      row.days = Math.floor(dayDiff_(t.RequestedAt, today + ' 00:00:00') || 0); waiting.push(row);
+    } else if (t.Status === 'Received') {
+      history.push(row);
+      if (String(t.ReceivedAt || '').slice(0, 7) === month) done += 1;
+      var d = dayDiff_(t.RequestedAt, t.ReceivedAt); if (d !== null) { days += d; n += 1; }
+    }
+  });
+  return { waitingCount: waiting.length, doneThisMonth: done, avgDays: n ? Math.round(days / n * 10) / 10 : null,
+    waiting: waiting.sort(function (x, y) { return y.days - x.days; }),
+    history: history.sort(function (x, y) { return y.receivedAt < x.receivedAt ? -1 : 1; }).slice(0, 100) };
+}
+
+/** Data quality: what still needs fixing, each with its list. */
+function dashQuality_(user) {
+  requireDashboard_(user);
+  var lk = dashLookups_();
+  var noPhoto = [], noCost = [], noAccounts = [];
+  Object.keys(lk.cats).forEach(function (k) {
+    var c = lk.cats[k];
+    if (c.Active !== false && (!c.AssetAccount || !c.DeprExpenseAccount || !c.AccumDeprAccount || !c.UsefulLifeMonths)) {
+      noAccounts.push({ name: c.Name, missing: [!c.UsefulLifeMonths ? 'useful life' : '', !c.AssetAccount ? 'asset account' : '', !c.DeprExpenseAccount ? 'expense account' : '', !c.AccumDeprAccount ? 'accumulated account' : ''].filter(Boolean).join(', ') });
+    }
+  });
+  var unmatched = 0, differs = [];
+  readTable_('Assets').forEach(function (a) {
+    if (a.Status === 'Disposed') return;
+    var cat = lk.cats[a.CategoryId];
+    var tangible = !(cat && cat.AssetKind === 'Intangible');
+    if (a.Status === 'Under review') { unmatched += 1; return; }
+    if (tangible && !splitIds_(a.Photos).length) noPhoto.push({ code: a.AssetCode, name: a.Name, location: dashLocName_(lk, a.LocationId), by: a.RegisteredBy || '' });
+    if (!(Number(a.Cost) > 0)) noCost.push({ code: a.AssetCode, name: a.Name, location: dashLocName_(lk, a.LocationId) });
+  });
+  var noAsset = readTable_('LegacyLines').filter(function (l) { return l.MatchStatus === 'Unmatched' || !l.MatchStatus; })
+    .map(function (l) { return { id: l.LineId, name: l.Name, location: l.LocationRaw || '', nbv: Number(l.NbvDec2026) || 0 }; });
+  try { differs = openingCheck_({ Role: 'Admin' }).rows.filter(function (r) { return r.Flag; })
+    .map(function (r) { return { code: r.AssetCode, name: r.Name, booked: r.Booked, calculated: r.Recalculated }; }); } catch (e) { differs = []; }
+  return { counts: { noPhoto: noPhoto.length, noAccounts: noAccounts.length, unmatched: unmatched, noCost: noCost.length, noAsset: noAsset.length, differs: differs.length },
+    noPhoto: noPhoto.slice(0, 300), noAccounts: noAccounts, noCost: noCost, noAsset: noAsset.slice(0, 300), differs: differs.slice(0, 300) };
 }

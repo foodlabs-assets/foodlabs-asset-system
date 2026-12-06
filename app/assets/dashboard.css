@@ -24,3 +24,38 @@
   .barrow { grid-template-columns: 1fr; gap: 4px; }
   .barrow .num { text-align: left; }
 }
+.dash h3 { margin: 22px 0 8px; font-size: 15px; }
+.filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 8px; }
+.filters select { border: 1px solid #c9d6d1; border-radius: 8px; padding: 7px 10px; background: #fff; font: inherit; max-width: 100%; }
+.kpis.four { grid-template-columns: repeat(4, 1fr); }
+.kpis.six { grid-template-columns: repeat(6, 1fr); }
+.kpis.six .kpi .value { font-size: 20px; }
+.kpi .sub { font-size: 12px; color: #5b6b66; margin-top: 2px; }
+.kpi.warn { background: #fdf3df; }
+.kpi.warn .value { color: #8a5a00; }
+.kpi.bad { background: #fbe9e7; }
+.kpi.bad .value { color: #a32d2d; }
+.kpi.good .value { color: #0f6a3b; }
+.tablebox { margin-top: 22px; }
+.tablehead { display: flex; align-items: center; justify-content: space-between; }
+.tablehead h3 { margin: 0 0 8px; }
+.ghost { border: 1px solid #c9d6d1; background: #fff; border-radius: 8px; padding: 5px 12px; font: inherit; cursor: pointer; }
+.scroll { overflow-x: auto; background: #fff; border: 1px solid #dfe7e4; border-radius: 12px; }
+.dt { width: 100%; border-collapse: collapse; font-size: 13px; }
+.dt th { text-align: left; color: #5b6b66; font-weight: 500; padding: 8px 12px; border-bottom: 1px solid #dfe7e4; white-space: nowrap; }
+.dt td { padding: 8px 12px; border-bottom: 1px solid #eef2f0; white-space: nowrap; }
+.dt tr:last-child td { border-bottom: 0; }
+.dt .r { text-align: right; font-variant-numeric: tabular-nums; }
+.cols { display: flex; align-items: flex-end; gap: 14px; background: #fff; border: 1px solid #dfe7e4; border-radius: 12px; padding: 16px 16px 8px; overflow-x: auto; }
+.col { flex: 1; min-width: 56px; text-align: center; }
+.colbar { background: #0f5e4b; border-radius: 4px 4px 0 0; }
+.collabel { font-size: 12px; color: #5b6b66; margin-top: 4px; }
+.colval { font-size: 12px; font-variant-numeric: tabular-nums; }
+.fill.low { background: #d28e05; }
+.qgrid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+.qbox { display: flex; justify-content: space-between; align-items: center; background: #fff; border: 1px solid #dfe7e4; border-radius: 10px; padding: 12px 14px; }
+.qbox.has b { color: #a32d2d; }
+.qbox b { font-size: 20px; }
+@media (max-width: 640px) {
+  .kpis.four, .kpis.six, .qgrid { grid-template-columns: 1fr 1fr; }
+}

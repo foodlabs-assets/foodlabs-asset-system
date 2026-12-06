@@ -47,18 +47,72 @@ test('Overview totals and splits', () => {
   assert(d.split.location[0].nbv >= d.split.location[1].nbv, 'sorted by value');
 });
 
-test('Disposed assets are left out', () => {
+test('An asset disposed after the reporting month is still counted in that month', () => {
   ok(acc('disposeNow', { code: 'FL-000002', reason: 'Scrapped', values: { date: '2027-03-10', proceeds: 0 } }));
   const d = ok(admin('dashOverview'));
-  assert.strictEqual(d.totals.count, 1);
-  assert.strictEqual(d.totals.cost, 1000);
+  assert.strictEqual(d.totals.count, 2);
+  assert.strictEqual(d.totals.cost, 1500);
 });
 
 test('Only people with dashboard access can open it', () => {
-  assert.strictEqual(ok(acc('dashOverview')).totals.count, 1);
+  assert.strictEqual(ok(acc('dashOverview')).totals.count, 2);
   const r = mgt('dashOverview');
   assert.strictEqual(r.ok, false);
   assert.strictEqual(r.error.code, 'FORBIDDEN');
+});
+
+
+test('Overview filters, month list and comparison', () => {
+  const d = ok(admin('dashOverview', { locationId: L1 }));
+  assert.strictEqual(d.totals.count, 1);
+  assert(d.months.length >= 1 && d.asOf === d.months[0]);
+  assert(d.options.locations.length >= 2 && d.options.categories.length >= 1);
+  assert.strictEqual(typeof d.before.nbv, 'number');
+});
+
+test('Depreciation: roll-forward balances and lists fully depreciated assets', () => {
+  const d = ok(admin('dashDepr'));
+  const r = d.rollForward;
+  assert.strictEqual(r.check, 0);
+  assert.strictEqual(d.kinds.tangible + d.kinds.intangible, r.closing);
+  assert(Array.isArray(d.fullyDepreciated) && Array.isArray(d.byMonth));
+});
+
+test('Locations: assets, values and comparison', () => {
+  const d = ok(admin('dashLocation', { locationId: L1, compareId: L2 }));
+  assert.strictEqual(d.a.count, 1);
+  assert.strictEqual(d.a.rows[0].code, 'FL-000001');
+  assert.strictEqual(d.b.count, 1);
+  assert.strictEqual(ok(admin('dashLocation', {})).a, null);
+});
+
+test('Maintenance: open requests, cost and repair time', () => {
+  ok(admin('requestMaintenance', { code: 'FL-000001', request: { Type: 'Breakdown', Description: 'Not heating', Priority: 'Normal' } }));
+  let d = ok(admin('dashMaintenance'));
+  assert.strictEqual(d.openCount, 1);
+  assert.strictEqual(d.costYear, 0);
+  assert.strictEqual(d.open[0].code, 'FL-000001');
+});
+
+test('Stock count, Transfers and Data quality answer', () => {
+  const c = ok(admin('dashCount'));
+  assert.strictEqual(c.total, 1);
+  assert.strictEqual(c.stale, 1);
+  const t = ok(admin('dashTransfers'));
+  assert.strictEqual(t.waitingCount, 0);
+  ok(admin('requestTransfer', { code: 'FL-000001', toLocationId: L2, toDepartmentId: DEP, reason: 'Needed there' }));
+  assert.strictEqual(ok(admin('dashTransfers')).waitingCount, 1);
+  const q = ok(admin('dashQuality'));
+  assert.strictEqual(q.counts.noPhoto, 1);
+  assert(q.noAccounts.length >= 1);
+});
+
+test('Every dashboard action refuses people without access', () => {
+  ['dashOverview', 'dashDepr', 'dashLocation', 'dashMaintenance', 'dashCount', 'dashTransfers', 'dashQuality'].forEach((a) => {
+    const r = mgt(a);
+    assert.strictEqual(r.ok, false, a);
+    assert.strictEqual(r.error.code, 'FORBIDDEN', a);
+  });
 });
 
 console.log(passed + ' passed');
