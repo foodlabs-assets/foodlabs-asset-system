@@ -507,10 +507,17 @@
     return h('div', { class: 'field' }, h('label', null, label, required ? h('span', { class: 'req', text: ' *' }) : null), control,
       hint ? h('div', { class: 'hint', text: hint }) : null);
   }
+  var LIB_HASH = {
+    'https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js': 'sha384-mZT2gIty7ZDdOGkxfP6joZcYdMW1Jvj9dRlfpTmaJAKKXTqzygtB22k7FLe+KZC1',
+    'https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js': 'sha384-c9d8RFSL+u3exBOJ4Yp3HUJXS4znl9f+z66d1y54ig+ea249SpqR+w1wyvXz/lk+'
+  };
   function loadScript(src) {
     return new Promise(function (resolve, reject) {
       if (document.querySelector('script[src="' + src + '"]')) return resolve();
-      var sc = document.createElement('script'); sc.src = src; sc.onload = resolve; sc.onerror = function () { reject(new Error('Could not load ' + src)); };
+      var sc = document.createElement('script'); sc.src = src;
+      // Pinned: the browser refuses the file if its content is not exactly the reviewed version.
+      if (LIB_HASH[src] && location.hostname !== 'localhost') { sc.integrity = LIB_HASH[src]; sc.crossOrigin = 'anonymous'; }
+      sc.onload = resolve; sc.onerror = function () { reject(new Error('Could not load ' + src)); };
       document.head.appendChild(sc);
     });
   }
@@ -520,6 +527,7 @@
     var csv = rows.map(function (r) {
       return r.map(function (v) {
         var s = v === null || v === undefined ? '' : String(v);
+        if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s) && isNaN(Number(s))) s = "'" + s;
         return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
       }).join(',');
     }).join('\r\n');

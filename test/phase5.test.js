@@ -115,4 +115,29 @@ test('Every dashboard action refuses people without access', () => {
   });
 });
 
+
+test('Security: cutover and salvage are locked once a month is approved; only Admin sets the cutover', () => {
+  const r1 = acc('save', { table: 'Settings', isNew: false, record: { Key: 'CutoverDate', Value: '2020-01-01' } });
+  assert.strictEqual(r1.ok, false); assert.strictEqual(r1.error.code, 'FORBIDDEN');
+  const ccs = ok(admin('list', { table: 'CostCenters' })).rows.map((c) => ({ CostCenterId: c.CostCenterId, Sales: 1000 }));
+  ok(acc('saveSales', { period: '2027-01', entries: ccs }));
+  ok(acc('approveRun', { period: '2027-01' }));
+  const r2 = admin('save', { table: 'Settings', isNew: false, record: { Key: 'CutoverDate', Value: '2020-01-01' } });
+  assert.strictEqual(r2.ok, false); assert.strictEqual(r2.error.code, 'INVALID');
+  const r3 = acc('save', { table: 'Settings', isNew: false, record: { Key: 'SalvageValue', Value: '5' } });
+  assert.strictEqual(r3.ok, false);
+});
+
+test('Security: free text that starts with a formula sign is stored as text', () => {
+  const F = '=HYPERLINK("http://evil","x")';
+  const r = ok(admin('save', { table: 'Brands', isNew: true, record: { Name: F } }));
+  assert(!/^=/.test(r.record.Name));
+});
+
+test('Security: no more than 6 photos in one request', () => {
+  const photo = 'data:image/png;base64,iVBORw0KGgo=';
+  const r = admin('register', { code: 'FL-000009', asset: { Name: 'X', CategoryId: 'CAT-001', TypeId: TYP, LocationId: L1, DepartmentId: DEP, Condition: 'Used' }, photos: Array(7).fill(photo) });
+  assert.strictEqual(r.ok, false); assert.strictEqual(r.error.code, 'INVALID');
+});
+
 console.log(passed + ' passed');

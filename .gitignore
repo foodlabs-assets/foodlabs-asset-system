@@ -1,3 +1,4 @@
 test/shots/
 app/assets/*.png
 node_modules/
+__pycache__/

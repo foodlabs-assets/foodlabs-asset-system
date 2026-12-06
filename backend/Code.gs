@@ -866,6 +866,7 @@ function saveRecord_(user, table, record, isNew) {
     var clean = validate_(def, record, rows, isNew);
 
     if (table === 'Users') guardUserChange_(user, clean, rows, isNew);
+    if (table === 'Settings') guardSettingChange_(user, clean, rows);
 
     if (isNew) {
       if (def.prefix) clean[keyName] = nextId_(rows, keyName, def.prefix);
@@ -900,6 +901,16 @@ function saveRecord_(user, table, record, isNew) {
     changes.forEach(function (c) { audit_(user.Email, table, existing[keyName], 'update', c[0], c[1], c[2]); });
     return { record: pick_(updated, def) };
   });
+}
+
+/** Settings that shape every depreciation schedule cannot move once a month has been approved, and only Admin sets the cutover. */
+function guardSettingChange_(actor, clean, rows) {
+  var key = String(clean.Key || '');
+  if (key !== 'CutoverDate' && key !== 'SalvageValue') return;
+  var cur = findBy_(rows, 'Key', key);
+  if (cur && String(cur.Value) === String(clean.Value)) return;
+  if (key === 'CutoverDate' && actor.Role !== 'Admin') throw appError_('FORBIDDEN', 'Only a system admin can change the cutover date.');
+  if (runsApproved_().length) throw appError_('INVALID', 'This cannot change once a month has been approved. Reopen the approved months first.');
 }
 
 function guardUserChange_(actor, clean, rows, isNew) {
@@ -1077,6 +1088,7 @@ function photoFolder_() {
 
 function savePhotos_(code, photos) {
   if (!photos.length) return [];
+  if (photos.length > 6) throw appError_('INVALID', 'Up to 6 photos at a time.');
   var folder = photoFolder_();
   return photos.map(function (p, i) {
     var m = String(p || '').match(/^data:image\/(jpeg|png|webp);base64,(.+)$/);

@@ -72,3 +72,11 @@ Transfer the sheet (with its bound script) to the new owner, redeploy the web ap
 ## Dashboard (phase 5)
 
 A separate page, `app/dashboard.html`, for people with the Dashboard access flag (Users table). Seven pages, each fed by one backend action: Overview (`dashOverview`), Depreciation (`dashDepr`), Locations (`dashLocation`), Maintenance (`dashMaintenance`), Stock count (`dashCount`), Transfers (`dashTransfers`), Data quality (`dashQuality`). Numbers are for tangible assets, except the Depreciation page, which also includes intangibles and fit-out. The month shown is the last approved depreciation month (before the first approved month, the opening balance month). Every table has an Export button (CSV, opens in Excel). Tests: `node test/phase5.test.js`, `python3 test/ui_phase5.py`.
+
+## Security review (Dec 2026)
+
+Checked: sign-in (Google ID token: audience, issuer, expiry, verified e-mail; the user must also be in the Users table and Active), a role check on every backend action, Admin-role changes (only Admin can grant or touch Admin), formula injection (text starting with = + - @ is stored as text, and CSV exports neutralise it), no HTML built from data in the front end, file and photo access (only through the asset or request the person can see; type and size limits; at most 6 photos or 4 files per request), write locking, audit log, no secrets in the public repository (the Google client ID and backend URL are public by design; the real settings live in Script Properties).
+
+Fixed in this review: cutover date and salvage value cannot change once a month is approved (cutover is Admin only); photo count limit; CSV formula neutralisation; the two script libraries (QR code, scanner) load with a pinned hash (Subresource Integrity).
+
+Left as is, on purpose: the web app is open to Anyone at the Google level, because access is enforced in code; the sign-in token is kept in sessionStorage for the browser session; no Content-Security-Policy (GitHub Pages cannot send headers and a meta tag is fragile); invalid tokens cost a lookup each, so a flood could use up the daily URL-fetch quota. Account-level: switch on two-step verification for the foodlabs-assets GitHub account and for the Google account that owns the Apps Script project.
