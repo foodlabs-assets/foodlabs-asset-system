@@ -1033,6 +1033,8 @@
       h('div', { class: 'stats' },
         stat('Counted, waiting', review.length), stat('Lines unmatched', counts.Unmatched || 0),
         stat('Lines matched', counts.Matched || 0), stat('Lines not found', counts['Not found'] || 0)),
+      h('div', { class: 'actions' }, h('button', { class: 'btn', text: 'Add without label', onclick: noLabelDialog }),
+        h('span', { class: 'muted small', text: 'For a new purchase that cannot carry a label (fixed camera, sink, hood).' })),
       h('div', { class: 'match' },
         h('section', { class: 'card col' }, h('h3', { text: 'Counted assets' }), h('div', { class: 'toolbar' }, assetSearch, assetLoc), assetList),
         detail,
@@ -1040,6 +1042,51 @@
     paintAssets(); paintLines(); paintDetail();
   }
   function stat(label, value) { return h('div', { class: 'stat' }, h('div', { class: 'muted small', text: label }), h('div', { class: 'statnum', text: String(value) })); }
+
+  function noLabelDialog() {
+    var f = {
+      Name: h('input', { type: 'text', placeholder: 'e.g. Kitchen camera 2' }),
+      CategoryId: selectEl(state.lists.Categories, '', { placeholder: 'Category' }),
+      TypeId: selectEl([], '', { placeholder: 'Type' }),
+      LocationId: selectEl(state.lists.Locations, '', { placeholder: 'Location' }),
+      DepartmentId: selectEl(state.lists.Departments, '', { placeholder: 'Department' }),
+      BrandId: selectEl(state.lists.Brands, '', { placeholder: 'Brand (optional)' }),
+      PurchaseDate: h('input', { type: 'date' }),
+      Cost: h('input', { type: 'number', step: '0.001' }),
+      LifeMonths: h('input', { type: 'number', step: '1', placeholder: 'From the category' }),
+      Supplier: h('input', { type: 'text' }),
+      InvoiceNo: h('input', { type: 'text' })
+    };
+    function fillTypes() {
+      var cat = f.CategoryId.value;
+      var types = (state.lists.Types || []).filter(function (t) { return !cat || t.CategoryId === cat; });
+      clear(f.TypeId);
+      f.TypeId.appendChild(h('option', { value: '', text: 'Type' }));
+      types.forEach(function (t) { f.TypeId.appendChild(h('option', { value: t.id, text: t.name })); });
+      var c = (state.lists.Categories || []).filter(function (x) { return x.id === cat; })[0];
+      f.LifeMonths.placeholder = c && c.UsefulLifeMonths ? String(c.UsefulLifeMonths) + ' (category)' : 'From the category';
+    }
+    f.CategoryId.addEventListener('change', fillTypes);
+    fillTypes();
+    var err = h('div');
+    var go = h('button', { class: 'btn primary', text: 'Save' });
+    var ov = modal('Add an asset without a label', h('div', { class: 'body' }, err,
+      h('div', { class: 'muted small', text: 'For purchases made after the cut-over. Older assets come from the old register.' }),
+      field('Name', f.Name, true),
+      h('div', { class: 'grid2' }, field('Category', f.CategoryId, true), field('Type', f.TypeId)),
+      h('div', { class: 'grid2' }, field('Location', f.LocationId, true), field('Department', f.DepartmentId, true)),
+      field('Brand', f.BrandId),
+      h('div', { class: 'grid2' }, field('Purchase date', f.PurchaseDate, true), field('Cost', f.Cost, true)),
+      h('div', { class: 'grid2' }, field('Useful life (months)', f.LifeMonths), field('Supplier', f.Supplier)),
+      field('Invoice number', f.InvoiceNo)), go);
+    go.addEventListener('click', function () {
+      var asset = {};
+      Object.keys(f).forEach(function (k) { asset[k] = f[k].value; });
+      go.disabled = true;
+      api('createNoLabel', { asset: asset }).then(function (d) { applySnapshot(d.snapshot); ov.close(); toast('Recorded as ' + d.code); renderMatching(); })
+        .catch(function (e) { clear(err); err.appendChild(h('div', { class: 'error', text: e.message })); go.disabled = false; });
+    });
+  }
 
   function financeDialog(code) {
     var a = state.assets.filter(function (x) { return x.AssetCode === code; })[0];

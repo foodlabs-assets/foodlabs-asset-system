@@ -10,7 +10,7 @@
  * runs on another origin and cannot send Google cookies.
  */
 
-var APP_VERSION = '0.5.1';
+var APP_VERSION = '0.5.2';
 var TZ = 'Asia/Kuwait';
 
 var ROLES = ['Admin', 'Accounting', 'Management', 'Manager', 'Technician', 'CountTeam'];
@@ -638,6 +638,7 @@ function handle_(req) {
     case 'unmatch': return unmatchLine_(user, p.lineId);
     case 'markLine': return markLine_(user, p.lineId, p.status, p.note);
     case 'createFromLine': return createFromLine_(user, p.lineId, p.asset || {});
+    case 'createNoLabel': return createNoLabel_(user, p.asset || {});
     case 'setFinance': return setFinance_(user, p.code, p.values || {});
     case 'recon': return recon_(user);
     case 'list': return listTable_(user, p.table);
@@ -809,7 +810,7 @@ function lists_() {
     return l;
   });
   return {
-    Categories: simple('Categories', ['AssetKind']),
+    Categories: simple('Categories', ['AssetKind', 'UsefulLifeMonths']),
     Types: simple('Types', ['CategoryId']),
     Locations: locations,
     Departments: simple('Departments', ['CostAllocation', 'CostCenters']),
@@ -1298,6 +1299,62 @@ function createFromLine_(user, lineId, input) {
     updateRow_('LegacyLines', line.__row, { MatchStatus: 'Matched', MatchedAssets: code });
     audit_(user.Email, 'Assets', code, 'create', '', '', 'no-label asset from ' + line.LineId);
     return financeSnapshot_();
+  });
+}
+
+/**
+ * Accounting records a new asset that cannot carry a label (a fixed camera, a built-in sink).
+ * Gets a code FLX-…, depreciates from the month after purchase, is not part of a stock count.
+ * Assets bought before the cut-over come from the old register, not from here.
+ */
+function createNoLabel_(user, input) {
+  requireAccounting_(user);
+  if (!input || typeof input !== 'object') throw appError_('INVALID', 'Nothing to save.');
+  return withLock_(function () {
+    var rec = {};
+    ['Name', 'CategoryId', 'TypeId', 'LocationId', 'DepartmentId', 'BrandId', 'Supplier', 'InvoiceNo', 'Notes'].forEach(function (k) {
+      var f = fieldOf_('Assets', k);
+      rec[k] = coerce_(f, input[k]);
+      if (f.required && rec[k] === '') throw appError_('INVALID', f.label + ' is required.');
+    });
+    if (rec.Name === '') throw appError_('INVALID', 'Name is required.');
+    checkRefs_('Assets', rec);
+    var cat = findBy_(readTable_('Categories'), 'CategoryId', rec.CategoryId);
+    if (!cat) throw appError_('INVALID', 'Choose a category.');
+    if (!rec.LocationId) throw appError_('INVALID', 'Choose a location.');
+    var type = rec.TypeId ? findBy_(readTable_('Types'), 'TypeId', rec.TypeId) : null;
+    if (type && String(type.CategoryId) !== String(rec.CategoryId)) throw appError_('INVALID', 'That type belongs to another category.');
+    var date = String(input.PurchaseDate || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw appError_('INVALID', 'Enter the purchase date as YYYY-MM-DD.');
+    var cost = Number(input.Cost);
+    if (!(cost > 0)) throw appError_('INVALID', 'Enter the cost.');
+    var life = input.LifeMonths === '' || input.LifeMonths === undefined || input.LifeMonths === null ? Number(cat.UsefulLifeMonths) : Number(input.LifeMonths);
+    if (!(life >= 1) || Math.floor(life) !== life) throw appError_('INVALID', 'Enter the useful life in months, or set it on the category.');
+    var pdIdx = monthIdx_(date.slice(0, 7));
+    if (isNaN(pdIdx)) throw appError_('INVALID', 'The purchase date is not valid.');
+    if (pdIdx < monthIdx_(cutoverMonth_())) {
+      throw appError_('INVALID', 'Assets bought before ' + cutoverMonth_() + ' come from the old register. Use Matching.');
+    }
+    var runs = runsApproved_();
+    if (runs.length && pdIdx + 1 <= monthIdx_(runs[runs.length - 1].Period)) {
+      throw appError_('INVALID', 'Depreciation of ' + monthStr_(pdIdx + 1) + ' is already approved. Reopen the month first, or use a later purchase date.');
+    }
+    var assets = readTableFromSheet_('Assets');
+    var pre = labelPrefix_() + 'X-';
+    var max = 0;
+    assets.forEach(function (a) { var m = String(a.AssetCode).match(new RegExp('^' + pre + '(\\d{6})$')); if (m) max = Math.max(max, Number(m[1])); });
+    var code = pre + pad_(max + 1, 6);
+    var stamp = now_();
+    rec.AssetCode = code;
+    rec.Condition = 'New';
+    rec.Status = 'Active';
+    rec.Notes = ('No label' + (rec.Notes ? ' · ' + rec.Notes : ''));
+    rec.RegisteredAt = stamp; rec.RegisteredBy = user.Email; rec.MatchedAt = stamp; rec.MatchedBy = user.Email;
+    rec.PurchaseDate = date; rec.Cost = round3_(cost); rec.LifeMonths = life;
+    rec.UpdatedAt = stamp; rec.UpdatedBy = user.Email;
+    appendRow_('Assets', rec);
+    audit_(user.Email, 'Assets', code, 'create', '', '', 'no-label asset, new purchase');
+    return { code: code, snapshot: financeSnapshot_() };
   });
 }
 
