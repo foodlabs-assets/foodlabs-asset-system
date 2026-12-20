@@ -1153,7 +1153,10 @@
     });
     shell('matching', h('div', { class: 'card narrow' }, h('h2', { text: 'Import the old register' }),
       h('p', { class: 'muted', text: 'Upload the cleaned old-register file (CSV). Its lines are then matched to the assets found in the count.' }),
-      h('label', { class: 'btn filebtn' }, 'Choose file', file), info, h('div', { class: 'actions' }, go)));
+      h('label', { class: 'btn filebtn' }, 'Choose file', file), info, h('div', { class: 'actions' }, go),
+      h('hr'), h('h3', { text: 'New purchase without a label' }),
+      h('p', { class: 'muted small', text: 'You can record a new asset that cannot carry a label (fixed camera, sink, hood) without the old register.' }),
+      h('div', { class: 'actions' }, h('button', { class: 'btn', text: 'Add without label', onclick: noLabelDialog }))));
   }
 
   // ----------------------------------------------------------------- recon

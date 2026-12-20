@@ -38,7 +38,8 @@ try:
     cat = call('osama', 'list', {'table': 'Categories'})['rows'][0]
     call('osama', 'save', {'table': 'Categories', 'isNew': False, 'record': dict(cat, UsefulLifeMonths=60, AssetAccount='1200', DeprExpenseAccount='6100', AccumDeprAccount='1250')})
     call('osama', 'save', {'table': 'Types', 'isNew': True, 'record': {'Name': 'CCTV Camera', 'CategoryId': cat['CategoryId']}})
-    call('osama', 'importLegacy', {'rows': [{'LineId': 'L-1', 'Name': 'Old fit-out', 'Cost': 1000, 'AccumDeprDec2026': 100, 'NbvDec2026': 900, 'PurchaseDate': '2024-01-01', 'LifeMonths': 60, 'RemainingMonths': 40}]})
+    # no legacy import on purpose: the form must work without the old register
+    #call('osama', 'importLegacy', {'rows': [{'LineId': 'L-1', 'Name': 'Old fit-out', 'Cost': 1000, 'AccumDeprDec2026': 100, 'NbvDec2026': 900, 'PurchaseDate': '2024-01-01', 'LifeMonths': 60, 'RemainingMonths': 40}]})
     call('osama', 'save', {'table': 'Settings', 'isNew': False, 'record': {'Key': 'CutoverDate', 'Value': '2027-01-01'}})
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
