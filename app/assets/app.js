@@ -912,6 +912,46 @@
     return overlay;
   }
 
+  // ---- Suggested matches: location + type + name, scored; a person always confirms.
+  var SUG_STOP = { the: 1, and: 1, for: 1, with: 1, new: 1, pcs: 1, pc: 1, piece: 1, pieces: 1, inv: 1, code: 1, in: 1, old: 1, register: 1, branch: 1, not: 1, stated: 1, of: 1, to: 1 };
+  var SUG_SYN = { refrigerator: 'fridge', refrigerators: 'fridge', chiller: 'fridge', freezers: 'freezer', fryers: 'fryer', laptops: 'laptop', computer: 'laptop', ac: 'air', 'a/c': 'air', tv: 'screen', led: 'screen', monitor: 'screen', table: 'table', tables: 'table', chairs: 'chair', stool: 'chair', stools: 'chair' };
+  function sugTokens(text) {
+    var out = {};
+    String(text || '').toLowerCase().replace(/[^a-z0-9\u0600-\u06ff' ]+/g, ' ').split(/\s+/).forEach(function (w) {
+      w = w.replace(/'s$/, '').replace(/'/g, '');
+      if (!w || w.length < 2 || /^\d+$/.test(w) || SUG_STOP[w]) return;
+      w = SUG_SYN[w] || (w.length > 3 && /s$/.test(w) ? w.slice(0, -1) : w);
+      out[w] = true;
+    });
+    return Object.keys(out);
+  }
+  function sugOverlap(a, b) {
+    if (!a.length || !b.length) return 0;
+    var hit = a.filter(function (t) { return b.indexOf(t) !== -1; }).length;
+    return hit / a.length;
+  }
+  function suggestFor(line, assets) {
+    var lineName = sugTokens(line.Name);
+    var lineLoc = sugTokens((line.LocationSuggested || '') + ' ' + (line.LocationRaw || ''));
+    if (!lineName.length) return [];
+    var res = [];
+    assets.forEach(function (a) {
+      var assetName = sugTokens(a.Name + ' ' + listName('Types', a.TypeId));
+      var nameScore = Math.max(sugOverlap(lineName, assetName), sugOverlap(assetName, lineName) * 0.8);
+      if (nameScore <= 0) return;
+      var locScore = 0;
+      if (lineLoc.length) {
+        var assetLoc = sugTokens(listName('Locations', a.LocationId));
+        locScore = Math.max(sugOverlap(lineLoc, assetLoc), sugOverlap(assetLoc, lineLoc));
+      }
+      var score = nameScore * 0.6 + locScore * 0.4;
+      if (locScore === 0 && lineLoc.length && nameScore < 0.5) return;
+      res.push({ a: a, score: score, loc: locScore > 0.5, name: nameScore });
+    });
+    res.sort(function (x, y) { return y.score - x.score; });
+    return res.filter(function (r) { return r.score >= 0.35; }).slice(0, 6);
+  }
+
   // -------------------------------------------------------------- matching
   var matchState = { lineFilter: 'Unmatched', lineQ: '', assetQ: '', assetLoc: '', selected: {}, line: null };
   function applySnapshot(d) {
@@ -982,6 +1022,19 @@
         ['Flags', line.Flags], ['Matched to', line.MatchedAssets], ['Note', line.MatchNote]
       ].filter(function (r) { return r[1] !== '' && r[1] !== undefined; }).map(function (r) { return [h('dt', { text: r[0] }), h('dd', { text: String(r[1]) })]; })));
       var err = h('div'); detail.appendChild(err);
+      if (line.MatchStatus !== 'Matched') {
+        var sug = suggestFor(line, review).filter(function (r) { return !ms.selected[r.a.AssetCode]; });
+        if (sug.length) {
+          detail.appendChild(h('h4', { text: 'Suggested counted assets' }));
+          detail.appendChild(h('div', { class: 'muted small', text: 'Same place and a similar name. Check each one before you tick it.' }));
+          sug.forEach(function (r) {
+            detail.appendChild(h('div', { class: 'row-between' },
+              h('div', null, h('div', { class: 'strong', text: r.a.AssetCode + ' \u00b7 ' + r.a.Name }),
+                h('div', { class: 'muted small', text: [listName('Locations', r.a.LocationId), r.loc ? 'same place' : 'other place', Math.round(r.score * 100) + '% match'].join(' \u00b7 ') })),
+              h('button', { class: 'btn', type: 'button', text: 'Tick', onclick: function () { ms.selected[r.a.AssetCode] = true; paintAssets(); paintDetail(); } })));
+          });
+        }
+      }
       function run(action, payload, okMsg) {
         return api(action, payload).then(function (d) { applySnapshot(d); ms.selected = {}; toast(okMsg); renderMatching(); })
           .catch(function (e) { clear(err); err.appendChild(h('div', { class: 'error', text: e.message })); });
