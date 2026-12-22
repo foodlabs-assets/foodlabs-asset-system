@@ -103,7 +103,7 @@ test('Stock count, Transfers and Data quality answer', () => {
   ok(admin('requestTransfer', { code: 'FL-000001', toLocationId: L2, toDepartmentId: DEP, reason: 'Needed there' }));
   assert.strictEqual(ok(admin('dashTransfers')).waitingCount, 1);
   const q = ok(admin('dashQuality'));
-  assert.strictEqual(q.counts.noPhoto, 1);
+  assert.strictEqual(q.counts.noPhoto, 0, 'every registered asset now has a photo');
   assert(q.noAccounts.length >= 1);
 });
 

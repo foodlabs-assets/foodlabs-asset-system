@@ -219,17 +219,29 @@ test('count team can register only while the count is open', () => {
   assert.strictEqual(env.call('t-count', 'register', { code: 'FL-000001', asset }).error.code, 'FORBIDDEN');
   assert(env.call('t-osama', 'setCountWindow', { open: true }).ok);
   const img = 'data:image/jpeg;base64,' + Buffer.from('fakejpeg').toString('base64');
-  const r = env.call('t-count', 'register', { code: 'FL-000001', asset, photos: [img], newMake: 'Rational' });
+  assert.strictEqual(env.call('t-count', 'register', { code: 'FL-000001', asset, photos: [img], newMake: 'Rational' }).error.code, 'FORBIDDEN', 'count team cannot add a make');
+  assert.strictEqual(env.call('t-count', 'addMake', { name: 'Rational' }).error.code, 'FORBIDDEN');
+  assert.strictEqual(env.call('t-count', 'register', { code: 'FL-000001', asset, photos: [] }).error.code, 'INVALID', 'a photo is required');
+  const mkAdd = env.call('t-osama', 'addMake', { name: 'Rational' });
+  assert(mkAdd.ok, JSON.stringify(mkAdd));
+  assert.strictEqual(env.call('t-osama', 'addMake', { name: 'rational' }).data.make.id, mkAdd.data.make.id, 'same make is reused');
+  assert.strictEqual(env.call('t-osama', 'addMake', { name: '  ' }).error.code, 'INVALID');
+  const r = env.call('t-count', 'register', { code: 'FL-000001', asset: Object.assign({}, asset, { MakeId: mkAdd.data.make.id }), photos: [img] });
   assert(r.ok, JSON.stringify(r));
   assert.strictEqual(r.data.asset.Status, 'Under review');
   assert.strictEqual(r.data.asset.Photos.length, 1);
   assert.strictEqual(r.data.asset.Cost, undefined, 'count team must not see money fields');
-  const mk = env.sheets.Makes.data.slice(1).map((row) => row[1]);
-  assert(mk.includes('Rational'));
-  // Same make again is reused, not duplicated
-  const r2 = env.call('t-count', 'register', { code: 'FL-000002', asset: Object.assign({}, asset, { Name: 'Oven 2' }), newMake: 'rational' });
+  const mkRows = env.sheets.Makes.data.slice(1);
+  assert(mkRows.some((row) => row[1] === 'Rational' && row[2] === 'Approved'), 'made by accounting: approved at once');
+  assert.strictEqual(mkRows.filter((row) => String(row[1]).toLowerCase() === 'rational').length, 1);
+  const r2 = env.call('t-count', 'register', { code: 'FL-000002', asset: Object.assign({}, asset, { Name: 'Oven 2' }) });
   assert(r2.ok, JSON.stringify(r2));
-  assert.strictEqual(env.sheets.Makes.data.length, 2);
+});
+
+test('makes found in the old register are added once', () => {
+  const names = env.sheets.Makes.data.slice(1).map((row) => row[1]);
+  ['Lenovo', 'Kuvings', 'Breville', 'Black+Decker', 'Zumex'].forEach((n) => assert(names.includes(n), n));
+  assert.strictEqual(new Set(names.map((n) => n.toLowerCase())).size, names.length, 'no duplicates');
 });
 
 test('register validation: required, wrong type for category, duplicates, unprinted labels', () => {
@@ -404,7 +416,7 @@ test('migration adds the cost centre sheet to an existing data sheet', () => {
   assert(boot.ok, JSON.stringify(boot));
   assert.strictEqual(boot.data.lists.CostCenters.length, 14);
   assert.strictEqual(boot.data.data.Departments[0].CostAllocation, 'Whole company');
-  assert.strictEqual(e4.props.DATA_FIX, '0.4.0');
+  assert.strictEqual(e4.props.DATA_FIX, '0.5.3');
 });
 
 console.log(`\n${passed} tests passed`);

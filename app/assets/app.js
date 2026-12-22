@@ -507,6 +507,84 @@
     });
     return sel;
   }
+  // Every long drop-down becomes a search box: type a letter and names that start with it come first,
+  // then names that contain it. The real <select> stays in the page (hidden), so code that reads
+  // .value, listens for 'change' or refills the options keeps working.
+  function enhanceSelect(sel) {
+    if (sel.__combo || sel.getAttribute('data-plain') !== null) return;
+    if (sel.options.length <= 7 || !sel.parentNode) return;
+    sel.__combo = true;
+    var input = h('input', { type: 'text', class: 'combo-input', autocomplete: 'off', 'aria-label': sel.getAttribute('aria-label') || 'Search', placeholder: 'Type to search…' });
+    var list = h('div', { class: 'combo-list', role: 'listbox', style: 'display:none' });
+    var box = h('div', { class: 'combo' }, input, list);
+    sel.classList.add('combo-native');
+    sel.parentNode.insertBefore(box, sel);
+    var active = -1, shown = [];
+    function labelOf() { var o = sel.options[sel.selectedIndex]; return o && o.value !== '' ? o.text : ''; }
+    function sync() { input.value = labelOf(); input.disabled = sel.disabled; }
+    function matches(q) {
+      q = q.trim().toLowerCase();
+      var all = Array.prototype.slice.call(sel.options).filter(function (o) { return o.value !== ''; });
+      if (!q) return all;
+      var starts = [], has = [];
+      all.forEach(function (o) {
+        var t = o.text.toLowerCase();
+        if (t.indexOf(q) === 0) starts.push(o);
+        else if (t.indexOf(q) > 0) has.push(o);
+      });
+      return starts.concat(has);
+    }
+    function close() { list.style.display = 'none'; active = -1; }
+    function choose(o) {
+      sel.value = o.value;
+      sync(); close();
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    function paint(q) {
+      shown = matches(q);
+      clear(list);
+      if (!shown.length) list.appendChild(h('div', { class: 'combo-empty', text: 'Nothing found' }));
+      shown.forEach(function (o, i) {
+        var row = h('div', { class: 'combo-item' + (o.value === sel.value ? ' sel' : ''), role: 'option', text: o.text });
+        row.addEventListener('mousedown', function (e) { e.preventDefault(); choose(o); });
+        list.appendChild(row);
+      });
+      active = shown.length && q.trim() ? 0 : -1;
+      mark();
+      list.style.display = '';
+    }
+    function mark() {
+      Array.prototype.forEach.call(list.children, function (c, i) { c.classList.toggle('active', i === active); });
+      var a = list.children[active]; if (a && a.scrollIntoView) a.scrollIntoView({ block: 'nearest' });
+    }
+    input.addEventListener('focus', function () { input.select(); paint(''); });
+    input.addEventListener('input', function () { paint(input.value); });
+    input.addEventListener('keydown', function (e) {
+      if (e.key === 'ArrowDown') { e.preventDefault(); if (list.style.display === 'none') paint(input.value); else { active = Math.min(shown.length - 1, active + 1); mark(); } }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); active = Math.max(0, active - 1); mark(); }
+      else if (e.key === 'Enter') { if (list.style.display !== 'none') { e.preventDefault(); if (shown[active]) choose(shown[active]); else if (shown.length === 1) choose(shown[0]); } }
+      else if (e.key === 'Escape') { sync(); close(); }
+    });
+    input.addEventListener('blur', function () {
+      close();
+      if (!input.value.trim() && sel.value) { sel.value = ''; sel.dispatchEvent(new Event('change', { bubbles: true })); }
+      sync();
+    });
+    // A value set from code, and options refilled from code, both refresh the box.
+    var desc = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
+    Object.defineProperty(sel, 'value', {
+      get: function () { return desc.get.call(sel); },
+      set: function (v) { desc.set.call(sel, v); sync(); }
+    });
+    new MutationObserver(function () { sync(); }).observe(sel, { childList: true, attributes: true, attributeFilter: ['disabled'] });
+    sel.addEventListener('change', sync);
+    sync();
+  }
+  function enhanceAll(rootEl) {
+    Array.prototype.forEach.call((rootEl || document).querySelectorAll('select'), enhanceSelect);
+  }
+  new MutationObserver(function () { enhanceAll(document); }).observe(document.documentElement, { childList: true, subtree: true });
+
   function field(label, control, required, hint) {
     return h('div', { class: 'field' }, h('label', null, label, required ? h('span', { class: 'req', text: ' *' }) : null), control,
       hint ? h('div', { class: 'hint', text: hint }) : null);
@@ -721,8 +799,33 @@
     var loc = selectEl(L.Locations, defLoc, { required: true });
     var dep = selectEl(L.Departments, '', { required: true });
     var brand = selectEl(L.Brands, '');
-    var make = h('input', { type: 'text', list: 'makes-list', placeholder: 'Start typing, or add a new one' });
-    var makeList = h('datalist', { id: 'makes-list' }, (L.Makes || []).map(function (m) { return h('option', { value: m.name }); }));
+    var make = selectEl((L.Makes || []).filter(function (m) { return m.Status !== 'Rejected'; }), '', { placeholder: 'Choose a make…' });
+    var addMakeBox = h('div');
+    if (state.user.canAdmin) {
+      var newMake = h('input', { type: 'text', maxlength: '80', placeholder: 'New make name' });
+      var addBtn = h('button', { type: 'button', class: 'btn', text: 'Add' });
+      var addErr = h('div');
+      var addRow = h('div', { class: 'row', style: 'display:none;gap:8px;margin-top:6px' }, newMake, addBtn);
+      var addLink = h('button', { type: 'button', class: 'btn linkbtn', text: '+ Add new make' });
+      addLink.addEventListener('click', function () { addRow.style.display = ''; addLink.style.display = 'none'; newMake.focus(); });
+      addBtn.addEventListener('click', function () {
+        var nm = newMake.value.trim();
+        clear(addErr);
+        if (!nm) { addErr.appendChild(h('div', { class: 'error', text: 'Write the make name.' })); return; }
+        addBtn.disabled = true;
+        api('addMake', { name: nm }).then(function (d) {
+          var m = d.make;
+          if (!(L.Makes || []).some(function (x) { return String(x.id) === String(m.id); })) {
+            L.Makes = L.Makes || []; L.Makes.push({ id: m.id, name: m.name, Status: 'Approved' });
+            make.appendChild(h('option', { value: m.id, text: m.name }));
+          }
+          make.value = m.id;
+          newMake.value = ''; addRow.style.display = 'none'; addLink.style.display = '';
+          addBtn.disabled = false; toast('Make added: ' + m.name);
+        }).catch(function (e) { addBtn.disabled = false; addErr.appendChild(h('div', { class: 'error', text: e.message })); });
+      });
+      addMakeBox.appendChild(addLink); addMakeBox.appendChild(addRow); addMakeBox.appendChild(addErr);
+    }
     var model = h('input', { type: 'text', maxlength: '80' });
     var serial = h('input', { type: 'text', maxlength: '80' });
     var cond = selectEl([{ id: 'New', name: 'New' }, { id: 'Used', name: 'Used' }, { id: 'Damaged', name: 'Damaged' }], '', { required: true });
@@ -771,15 +874,13 @@
       var missing = [[cat, 'Category'], [type, 'Type'], [loc, 'Location'], [dep, 'Department'], [cond, 'Condition']]
         .filter(function (x) { return !x[0].value; }).map(function (x) { return x[1]; });
       if (!name.value.trim()) missing.unshift('Name');
+      if (!photos.length) missing.push('Photos (at least one)');
       if (missing.length) { err.appendChild(h('div', { class: 'error', text: 'Fill in: ' + missing.join(', ') + '.' })); return; }
-      var makeName = make.value.trim();
-      var known = (L.Makes || []).filter(function (m) { return m.name.toLowerCase() === makeName.toLowerCase(); })[0];
       var asset = { Name: name.value.trim(), CategoryId: cat.value, TypeId: type.value, LocationId: loc.value, DepartmentId: dep.value,
-        BrandId: brand.value, MakeId: known ? known.id : '', Model: model.value, SerialNo: serial.value, Condition: cond.value, Notes: notes.value };
+        BrandId: brand.value, MakeId: make.value, Model: model.value, SerialNo: serial.value, Condition: cond.value, Notes: notes.value };
       save.disabled = true; save.textContent = 'Saving…';
-      api('register', { code: code, asset: asset, photos: photos, newMake: known ? '' : makeName }).then(function (d) {
+      api('register', { code: code, asset: asset, photos: photos }).then(function (d) {
         try { localStorage.setItem(LAST_LOC_KEY, loc.value); } catch (x) {}
-        if (!known && makeName) L.Makes.push({ id: d.asset.MakeId, name: makeName, Status: 'Pending review' });
         if (state.assets) state.assets.push(d.asset);
         toast('Registered');
         onDone(d.asset);
@@ -793,10 +894,11 @@
       field('Category', cat, true), field('Type', type, true), field('Name', name, true, 'Filled from the type; change it if needed.'),
       h('div', { class: 'grid2' }, field('Location', loc, true), field('Department', dep, true)),
       field('Condition', cond, true),
-      h('details', { class: 'more' }, h('summary', { text: 'More details' }),
-        field('Brand', brand), field('Make', h('div', null, make, makeList), false, 'Pick from the list. A new make is added for accounting to review.'),
-        h('div', { class: 'grid2' }, field('Model', model), field('Serial number', serial)), field('Notes', notes)),
-      field('Photos', h('div', null, h('label', { class: 'btn filebtn' }, 'Take or add photos', photoInput), thumbs), false, 'Up to 4. Optional.'),
+      field('Brand', brand),
+      field('Make', h('div', null, make, addMakeBox), false, state.user.canAdmin ? 'Not in the list? Add it with the link.' : 'Not in the list? Ask accounting to add it.'),
+      h('div', { class: 'grid2' }, field('Model', model), field('Serial number', serial)),
+      field('Notes', notes),
+      field('Photos', h('div', null, h('label', { class: 'btn filebtn' }, 'Take or add photos', photoInput), thumbs), true, 'At least 1, up to 4.'),
       h('div', { class: 'actions' }, save));
     return form;
   }
@@ -1227,7 +1329,7 @@
     var approved = d.status === 'Approved';
     var periods = d.runs.map(function (r) { return r.Period; });
     if (periods.indexOf(d.nextPeriod) === -1) periods.push(d.nextPeriod);
-    var pick = h('select', { 'aria-label': 'Month' });
+    var pick = h('select', { 'aria-label': 'Month', 'data-plain': '' });
     periods.slice().reverse().forEach(function (p) {
       var o = h('option', { value: p, text: p + (p === d.nextPeriod ? ' (open)' : ' (approved)') });
       if (p === d.period) o.selected = true;

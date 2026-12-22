@@ -10,7 +10,7 @@
  * runs on another origin and cannot send Google cookies.
  */
 
-var APP_VERSION = '0.5.2';
+var APP_VERSION = '0.5.3';
 var TZ = 'Asia/Kuwait';
 
 var ROLES = ['Admin', 'Accounting', 'Management', 'Manager', 'Technician', 'CountTeam'];
@@ -441,6 +441,7 @@ function setup() {
 
   seedCostCenters_();
   seedNotificationTypes_();
+  seedMakes_();
 
   if (readTable_('Categories').length === 0) {
     SEED_CATEGORIES.forEach(function (c, i) {
@@ -629,6 +630,7 @@ function handle_(req) {
     case 'meta': return meta_(user);
     case 'bootstrap': return bootstrap_(user);
     case 'lookup': return lookupAsset_(user, p.code);
+    case 'addMake': return addMake_(user, p.name);
     case 'register': return registerAsset_(user, p.code, p.asset, p.photos || [], p.newMake);
     case 'photo': return photo_(user, p.code, p.fileId);
     case 'createLabelBatch': return createLabelBatch_(user, p.quantity, p.notes);
@@ -1020,6 +1022,7 @@ function registerAsset_(user, code, input, photos, newMake) {
   if (!parsed || parsed.noLabel) throw appError_('INVALID', 'That is not a Foodlabs label.');
   if (!isIssued_(parsed.number)) throw appError_('INVALID', 'That label number was never printed.');
   if (!input || typeof input !== 'object') throw appError_('INVALID', 'Nothing to save.');
+  if (!photos.length) throw appError_('INVALID', 'Add at least one photo of the asset.');
   if (photos.length > 4) throw appError_('INVALID', 'Up to 4 photos per asset.');
 
   return withLock_(function () {
@@ -1033,7 +1036,10 @@ function registerAsset_(user, code, input, photos, newMake) {
         rec[k] = coerce_(f, input[k]);
         if (f.required && rec[k] === '') throw appError_('INVALID', f.label + ' is required.');
       });
-    if (newMake && !rec.MakeId) rec.MakeId = ensureMake_(user, newMake);
+    if (newMake && !rec.MakeId) {
+      if (!isFinance_(user)) throw appError_('FORBIDDEN', 'Only accounting can add a new make. Pick one from the list.');
+      rec.MakeId = ensureMake_(user, newMake);
+    }
     checkRefs_('Assets', rec);
     var type = findBy_(readTable_('Types'), 'TypeId', rec.TypeId);
     if (type && String(type.CategoryId) !== String(rec.CategoryId)) throw appError_('INVALID', 'That type belongs to another category.');
@@ -1059,10 +1065,39 @@ function ensureMake_(user, name) {
   var hit = findBy_(makes, 'Name', clean);
   if (hit) return hit.MakeId;
   var id = nextId_(makes, 'MakeId', 'MK');
-  appendRow_('Makes', { MakeId: id, Name: coerce_({ type: 'text', label: 'Make' }, clean), Status: 'Pending review',
+  appendRow_('Makes', { MakeId: id, Name: coerce_({ type: 'text', label: 'Make' }, clean), Status: 'Approved',
     Active: true, UpdatedAt: now_(), UpdatedBy: user.Email });
-  audit_(user.Email, 'Makes', id, 'create', '', '', clean + ' (pending review)');
+  audit_(user.Email, 'Makes', id, 'create', '', '', clean);
   return id;
+}
+
+/** Accounting adds a make on the spot, from the registration form. */
+function addMake_(user, name) {
+  requireAccounting_(user);
+  return withLock_(function () {
+    var clean = String(name || '').trim().replace(/\s+/g, ' ');
+    if (!clean) throw appError_('INVALID', 'Write the make name.');
+    var id = ensureMake_(user, clean);
+    var hit = findBy_(readTableFromSheet_('Makes'), 'MakeId', id);
+    return { make: { id: id, name: hit ? hit.Name : clean } };
+  });
+}
+
+/** Makes that the old register names clearly. Added once, on the first request after a deploy. */
+var SEED_MAKES = ['Apple', 'Black+Decker', 'Brema', 'Breville', 'Brewista', 'Cooktek', 'Coreco', 'Cuisinart', 'Dell', 'Dexon', 'Domo', 'Gelmatic', 'HP',
+  'Kenwood', 'Kent', 'Kuvings', 'Lenovo', 'LG', 'Mastercool', 'Panasonic', 'Philips', 'Ricoh', 'Russell Hobbs', 'Sage', 'Samsung',
+  'Toddy', 'Vitamix', 'Vivo', 'Wansa', 'WMF', 'Xiaomi', 'Zebra', 'Zumex'];
+function seedMakes_() {
+  var rows = readTableFromSheet_('Makes');
+  var have = {};
+  rows.forEach(function (r) { have[String(r.Name).toLowerCase()] = true; });
+  SEED_MAKES.forEach(function (n) {
+    if (have[n.toLowerCase()]) return;
+    var id = nextId_(rows, 'MakeId', 'MK');
+    var rec = { MakeId: id, Name: n, Status: 'Approved', Active: true, UpdatedAt: now_(), UpdatedBy: 'setup' };
+    appendRow_('Makes', rec);
+    rows.push(rec);
+  });
 }
 
 function fieldOf_(table, name) {
@@ -2442,7 +2477,7 @@ function updateRow_(name, rowIndex, obj) {
  * keeps checkboxes on real rows only and gives every record that lacks an ID
  * the next free one. Runs once, on the first request after deploy.
  */
-var DATA_FIX_VERSION = '0.4.0';
+var DATA_FIX_VERSION = '0.5.3';
 function ensureDataFixed_() {
   var props = PropertiesService.getScriptProperties();
   if (props.getProperty('DATA_FIX') === DATA_FIX_VERSION) return;
@@ -2464,6 +2499,7 @@ function migrate_() {
   repairSheets_();
   seedCostCenters_();
   seedNotificationTypes_();
+  seedMakes_();
   // Departments added before 0.2.2 have no rule yet: whole company.
   readTableFromSheet_('Departments').forEach(function (d) {
     if (!d.CostAllocation) updateRow_('Departments', d.__row, { CostAllocation: 'Whole company' });

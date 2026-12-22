@@ -200,8 +200,10 @@ try:
         ct.select_option('.regform .field:has(label:has-text("Location")) select', label="Philly's - Salwa")
         ct.select_option('.regform .field:has(label:has-text("Department")) select', label='Kitchen')
         ct.select_option('.regform .field:has(label:has-text("Condition")) select', 'Used')
-        ct.click('summary >> text=More details')
-        ct.fill('.regform .field:has(label:has-text("Make")) input', 'Rational')
+        assert not ct.is_visible('summary >> text=More details'), 'all fields show at once'
+        assert not ct.is_visible('text=Add new make'), 'count team cannot add a make'
+        ct.click('text=Register FL-000001')
+        ct.wait_for_selector('.regform .error >> text=Photos')
         ct.fill('.regform .field:has(label:has-text("Serial number")) input', 'SN-123')
         import struct, zlib
         def png():
@@ -225,6 +227,8 @@ try:
         ct.select_option('.regform .field:has(label:has-text("Location")) select', label="Philly's - Salwa")
         ct.select_option('.regform .field:has(label:has-text("Department")) select', label='Kitchen')
         ct.select_option('.regform .field:has(label:has-text("Condition")) select', 'Used')
+        ct.set_input_files('.regform input[type=file]', files=[{'name': 'oven2.png', 'mimeType': 'image/png', 'buffer': png()}])
+        ct.wait_for_selector('.thumb img')
         ct.click('text=Register FL-000002')
         ct.wait_for_selector('.notice >> text=FL-000002 registered')
 

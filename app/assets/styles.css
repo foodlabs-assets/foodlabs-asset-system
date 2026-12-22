@@ -285,3 +285,14 @@ a.btn.primary { color: var(--brand-ink); }
 .scan, .stack { grid-template-columns: minmax(0, 1fr); }
 .notice.missing { background: var(--danger-soft); color: var(--danger); display: grid; gap: 4px; }
 .notice.missing .actions { justify-content: flex-start; }
+
+/* Searchable drop-downs */
+.combo { position: relative; }
+.combo-input { width: 100%; padding: 9px 11px; border: 1px solid var(--line); border-radius: 8px; background: #fff; font: inherit; }
+.combo-list { position: absolute; z-index: 40; left: 0; right: 0; top: 100%; margin-top: 2px; max-height: 240px; overflow-y: auto; background: #fff; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 18px rgba(0,0,0,.14); }
+.combo-item, .combo-empty { padding: 9px 11px; cursor: pointer; font-size: 14px; }
+.combo-empty { color: #777; cursor: default; }
+.combo-item.active, .combo-item:hover { background: #eef3ff; }
+.combo-item.sel { font-weight: 600; }
+select.combo-native { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.linkbtn { background: none; border: 0; color: var(--brand); padding: 4px 0; font-weight: 600; cursor: pointer; }

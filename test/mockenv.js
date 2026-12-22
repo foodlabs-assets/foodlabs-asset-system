@@ -151,7 +151,9 @@ function makeEnv() {
       iss: 'https://accounts.google.com', email, email_verified: 'true', exp: String(exp), name: email
     }, extra);
   }
+  const TEST_PHOTO = 'data:image/jpeg;base64,' + Buffer.from('fakejpeg').toString('base64');
   function call(token, action, payload) {
+    if (action === 'register' && payload && payload.photos === undefined) payload = Object.assign({}, payload, { photos: [TEST_PHOTO] });
     const res = ctx.doPost({ postData: { contents: JSON.stringify({ token, action, payload }) } });
     return JSON.parse(res.body);
   }

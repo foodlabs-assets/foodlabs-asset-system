@@ -20,7 +20,15 @@ const server = http.createServer((req, res) => {
         origAdd(parsed.token, payload.email, { name: payload.name });
       }
     } catch (e) { /* let Code.gs reject it */ }
-    const out = env.ctx.doPost({ postData: { contents: body } });
+    let sendBody = body;
+    try {
+      const j = JSON.parse(body || '{}');
+      if (j.action === 'register' && j.payload && j.payload.photos === undefined) {
+        j.payload.photos = ['data:image/jpeg;base64,' + Buffer.from('fakejpeg').toString('base64')];
+        sendBody = JSON.stringify(j);
+      }
+    } catch (e) { /* keep the body as it came */ }
+    const out = env.ctx.doPost({ postData: { contents: sendBody } });
     res.setHeader('Content-Type', 'application/json');
     res.end(out.body);
   });
