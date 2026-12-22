@@ -59,6 +59,7 @@ Transfer the sheet (with its bound script) to the new owner, redeploy the web ap
 - `node test/backend.test.js` runs `Code.gs` against in-memory mocks of the Apps Script services.
 - `node test/phase3.test.js` covers maintenance, transfers, counts, notifications and search.
 - `node test/phase4.test.js` covers schedules, the sales split, month close, disposals, the journal and the reports.
+- `node test/phase5.test.js` and `node test/phase6.test.js` cover the dashboard and assets without a label.
 - `python3 test/ui_test.py`, `python3 test/ui_phase3.py` and `python3 test/ui_phase4.py` run the front end in headless Chrome against a local mock backend that executes the real `Code.gs`.
 
 ## Phases
@@ -68,6 +69,7 @@ Transfer the sheet (with its bound script) to the new owner, redeploy the web ap
 3. Operations: scan and search, maintenance, transfers, fast stock count, notifications. In-app part done; e-mail and scheduled jobs next.
 4. Accounting: depreciation, Xero journals, disposals. Done.
 5. Dashboard.
+6. Field use (0.5.1 to 0.5.3): speed, label printer, assets without a label, suggested matches, makes, simpler registration. Done.
 
 ## Dashboard (phase 5)
 
@@ -80,3 +82,14 @@ Checked: sign-in (Google ID token: audience, issuer, expiry, verified e-mail; th
 Fixed in this review: cutover date and salvage value cannot change once a month is approved (cutover is Admin only); photo count limit; CSV formula neutralisation; the two script libraries (QR code, scanner) load with a pinned hash (Subresource Integrity).
 
 Left as is, on purpose: the web app is open to Anyone at the Google level, because access is enforced in code; the sign-in token is kept in sessionStorage for the browser session; no Content-Security-Policy (GitHub Pages cannot send headers and a meta tag is fragile); invalid tokens cost a lookup each, so a flood could use up the daily URL-fetch quota. Account-level: switch on two-step verification for the foodlabs-assets GitHub account and for the Google account that owns the Apps Script project.
+
+## Field use (0.5.1 to 0.5.3)
+
+- Speed: a table is read once per request and cached for 6 hours; sign-in skips a duplicate call.
+- Printing: Zebra ZD421t, 50 x 25 mm labels, straight from the app. A handheld scanner acts as a keyboard, so the PC keyboard must be on English.
+- Assets without a label (CCTV, sink, exhaust hood, cold room, door or shutter, air curtain, fingerprint device): code `FLX-000NNN`, recorded by Admin or Accounting. Old ones through Matching ("No physical item", "Record without label"); new purchases through "Add without label" (backend `createNoLabel_`).
+- Matching stays manual; the detail panel suggests up to 6 counted assets (location 40%, type and name 60%).
+- Makes: 33 makes from the old register are seeded once as Approved (`SEED_MAKES`, `seedMakes_`). Admin and Accounting add a make from the registration form (`addMake`); others pick from the list.
+- Every drop-down with more than 7 choices is searchable (names that start with the text first, then names that contain it).
+- Registration shows all fields at once. At least 1 photo (up to 4) is required, in the app and in `registerAsset_`.
+- Tests: `python3 test/ui_phase6.py`, `ui_phase7.py`, `ui_phase8.py`.
