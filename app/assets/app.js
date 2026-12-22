@@ -2213,7 +2213,17 @@
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); });
   }
+  // Wake the server early: on the sign-in page, and when the person comes back to the app after a while.
+  var lastWake = 0;
+  function wake() {
+    if (!CFG.backendUrl || Date.now() - lastWake < 4 * 60 * 1000) return;
+    lastWake = Date.now();
+    try { fetch(CFG.backendUrl, { method: 'GET', mode: 'no-cors', cache: 'no-store' }).catch(function () {}); } catch (e) {}
+  }
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) wake(); });
   var existing = savedToken();
+  if (!existing) wake();
+  else lastWake = Date.now();
   if (existing) { state.token = existing; loadSession(); }
   else renderLogin(CFG.backendUrl ? null : 'The app is not connected to its backend yet.');
 })();

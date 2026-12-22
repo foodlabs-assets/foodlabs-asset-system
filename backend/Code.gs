@@ -10,7 +10,7 @@
  * runs on another origin and cannot send Google cookies.
  */
 
-var APP_VERSION = '0.5.3';
+var APP_VERSION = '0.5.4';
 var TZ = 'Asia/Kuwait';
 
 var ROLES = ['Admin', 'Accounting', 'Management', 'Manager', 'Technician', 'CountTeam'];
@@ -597,6 +597,37 @@ function headersFor_(name) {
 // ---------------------------------------------------------------------------
 // HTTP entry points
 // ---------------------------------------------------------------------------
+
+/**
+ * Keeps the table cache full, so the first person to open the app after a quiet spell does not wait for the sheet.
+ * Runs from a 5-minute trigger (installWarmTrigger). Safe to run any time; it only reads.
+ */
+function keepWarm() {
+  MEMO_ = {};
+  Object.keys(SCHEMA).forEach(function (name) {
+    try { readTable_(name); } catch (e) { /* a sheet that does not exist yet is skipped */ }
+  });
+  MEMO_ = {};
+}
+
+/** Run once from the editor (Run button). Adds the 5-minute trigger, replacing an older one. */
+function installWarmTrigger() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'keepWarm') ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('keepWarm').timeBased().everyMinutes(5).create();
+  keepWarm();
+  return 'Warm-up trigger installed: runs every 5 minutes.';
+}
+
+/** Run from the editor to switch the warm-up off. */
+function removeWarmTrigger() {
+  var n = 0;
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'keepWarm') { ScriptApp.deleteTrigger(t); n++; }
+  });
+  return 'Removed ' + n + ' warm-up trigger(s).';
+}
 
 function doGet() {
   return json_({ ok: true, app: 'Foodlabs Asset System', version: APP_VERSION });

@@ -419,4 +419,22 @@ test('migration adds the cost centre sheet to an existing data sheet', () => {
   assert.strictEqual(e4.props.DATA_FIX, '0.5.3');
 });
 
+test('keepWarm fills the table cache and installWarmTrigger replaces an old trigger', () => {
+  const e5 = makeEnv();
+  e5.ctx.setup();
+  Object.keys(e5.cache).forEach((k) => delete e5.cache[k]);
+  e5.ctx.keepWarm();
+  assert(Object.keys(e5.cache).some((k) => k.startsWith('tbl_Assets')), 'tables are cached');
+  const made = [];
+  let deleted = 0;
+  e5.ctx.ScriptApp = {
+    getProjectTriggers: () => [{ getHandlerFunction: () => 'keepWarm' }, { getHandlerFunction: () => 'other' }],
+    deleteTrigger: () => { deleted++; },
+    newTrigger: (fn) => ({ timeBased: () => ({ everyMinutes: (m) => ({ create: () => made.push([fn, m]) }) }) })
+  };
+  e5.ctx.installWarmTrigger();
+  assert.strictEqual(deleted, 1, 'only the old warm-up trigger is removed');
+  assert.deepStrictEqual(made, [['keepWarm', 5]]);
+});
+
 console.log(`\n${passed} tests passed`);
