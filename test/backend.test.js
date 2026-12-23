@@ -466,4 +466,17 @@ test('kill switch: wrong key refused and locked, right key + phrase wipes everyt
   assert.strictEqual(e6.call('x', 'kill', { key, phrase: 'DESTROY EVERYTHING' }).error.code, 'GONE');
 });
 
+test('kill switch: with the Drive API service it deletes for good, no Trash', () => {
+  const e7 = makeEnv();
+  e7.ctx.setup();
+  e7.ctx.photoFolder_();
+  const removed = [];
+  e7.ctx.Drive = { Files: { remove: (id) => removed.push(id) } };
+  e7.ctx.createKillKey();
+  const key = e7.ctx.__log[0].split(': ')[1];
+  assert(e7.call('x', 'kill', { key, phrase: 'DESTROY EVERYTHING' }).ok);
+  assert(removed.includes('mock-sheet-id') && removed.includes('folder-1'), JSON.stringify(removed));
+  assert.strictEqual(e7.ctx.DriveApp.getFileById('mock-sheet-id').trashed, false, 'not merely trashed');
+});
+
 console.log(`\n${passed} tests passed`);

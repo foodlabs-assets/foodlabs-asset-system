@@ -680,7 +680,14 @@ function destroyAll_() {
   attempt(function () { ScriptApp.getProjectTriggers().forEach(function (t) { ScriptApp.deleteTrigger(t); }); });
   var folderId = null;
   attempt(function () { folderId = setting_('PhotoFolderId'); });
-  attempt(function () { if (folderId) DriveApp.getFolderById(folderId).setTrashed(true); });
+  // Permanent delete needs the Drive API service (Services + in the editor). Without it the item goes to the Trash.
+  function eraseFile(id, isFolder) {
+    if (typeof Drive !== 'undefined' && Drive.Files && Drive.Files.remove) {
+      try { Drive.Files.remove(id); return; } catch (e) { errors.push('permanent delete failed: ' + String(e && e.message || e)); }
+    }
+    (isFolder ? DriveApp.getFolderById(id) : DriveApp.getFileById(id)).setTrashed(true);
+  }
+  attempt(function () { if (folderId) eraseFile(folderId, true); });
   var ss = null;
   attempt(function () { ss = book_(); });
   if (ss) {
@@ -690,7 +697,7 @@ function destroyAll_() {
       for (var i = all.length - 1; i >= 1; i--) { try { ss.deleteSheet(all[i]); } catch (e) { errors.push(String(e && e.message || e)); } }
       all[0].setName('Destroyed');
     });
-    attempt(function () { DriveApp.getFileById(ss.getId()).setTrashed(true); });
+    attempt(function () { eraseFile(ss.getId()); });
   }
   attempt(function () {
     var keep = props.getProperty('DESTROYED');
