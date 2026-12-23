@@ -437,4 +437,33 @@ test('keepWarm fills the table cache and installWarmTrigger replaces an old trig
   assert.deepStrictEqual(made, [['keepWarm', 5]]);
 });
 
+test('kill switch: wrong key refused and locked, right key + phrase wipes everything for good', () => {
+  const e6 = makeEnv();
+  e6.ctx.setup();
+  e6.addToken('t-osama', 'osama@foodlabs.com.kw');
+  assert(e6.call('t-osama', 'me').ok, 'works before');
+  assert.strictEqual(e6.call('x', 'kill', { key: 'abc', phrase: 'DESTROY EVERYTHING' }).error.code, 'FORBIDDEN', 'refused when no key was ever made');
+  e6.ctx.photoFolder_(); // a photo folder exists once the first photo is saved
+  e6.ctx.createKillKey();
+  const key = e6.ctx.__log[0].split(': ')[1];
+  assert(key && key.length >= 90, 'long key');
+  assert(!JSON.stringify(e6.props).includes(key), 'the key itself is not stored');
+  assert.strictEqual(e6.call('x', 'kill', { key: 'nope', phrase: 'DESTROY EVERYTHING' }).error.code, 'FORBIDDEN');
+  assert.strictEqual(e6.call('x', 'kill', { key, phrase: 'destroy' }).error.code, 'INVALID', 'phrase required');
+  assert(e6.call('t-osama', 'me').ok, 'a wrong phrase destroys nothing');
+  for (let i = 0; i < 4; i++) e6.call('x', 'kill', { key: 'bad' + i, phrase: 'DESTROY EVERYTHING' });
+  assert.strictEqual(e6.call('x', 'kill', { key, phrase: 'DESTROY EVERYTHING' }).error.code, 'FORBIDDEN', 'five wrong tries lock it for an hour');
+  assert(e6.call('t-osama', 'me').ok, 'still nothing destroyed');
+  e6.props.KILL_LOCK_UNTIL = '0';
+  const done = e6.call('x', 'kill', { key, phrase: 'DESTROY EVERYTHING' });
+  assert(done.ok && done.data.destroyed, JSON.stringify(done));
+  assert.strictEqual(Object.keys(e6.sheets).length, 1, 'one empty sheet left');
+  Object.values(e6.sheets).forEach((sh) => assert.strictEqual(sh.data.length, 0, 'sheet is empty'));
+  assert.strictEqual(e6.ctx.DriveApp.getFolderById('f').trashed, true, 'photo folder trashed');
+  assert.strictEqual(e6.ctx.DriveApp.getFileById('mock-sheet-id').trashed, true, 'spreadsheet trashed');
+  assert.deepStrictEqual(Object.keys(e6.props), ['DESTROYED'], 'every secret and setting is gone');
+  assert.strictEqual(e6.call('t-osama', 'me').error.code, 'GONE', 'the app refuses everything now');
+  assert.strictEqual(e6.call('x', 'kill', { key, phrase: 'DESTROY EVERYTHING' }).error.code, 'GONE');
+});
+
 console.log(`\n${passed} tests passed`);

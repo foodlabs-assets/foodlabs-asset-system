@@ -10,7 +10,7 @@
  * runs on another origin and cannot send Google cookies.
  */
 
-var APP_VERSION = '0.5.4';
+var APP_VERSION = '0.5.5';
 var TZ = 'Asia/Kuwait';
 
 var ROLES = ['Admin', 'Accounting', 'Management', 'Manager', 'Technician', 'CountTeam'];
@@ -629,6 +629,78 @@ function removeWarmTrigger() {
   return 'Removed ' + n + ' warm-up trigger(s).';
 }
 
+// ----- Kill switch: wipes the sheet and the photos for good. Needs the secret key, not a Google sign-in.
+
+var KILL_PHRASE = 'DESTROY EVERYTHING';
+
+function sha256Hex_(text) {
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, text).map(function (b) {
+    return ('0' + ((b < 0 ? b + 256 : b)).toString(16)).slice(-2);
+  }).join('');
+}
+
+/**
+ * Run once from the editor. Makes a new secret key, keeps only its hash, and shows the key once in the log.
+ * Copy it somewhere safe (for example the other e-mail account). Running it again replaces the old key.
+ */
+function createKillKey() {
+  var raw = Utilities.getUuid() + Utilities.getUuid() + Utilities.getUuid();
+  var key = raw.replace(/-/g, '');
+  var props = PropertiesService.getScriptProperties();
+  props.setProperty('KILL_HASH', sha256Hex_(key));
+  props.setProperty('KILL_FAILS', '0');
+  props.setProperty('KILL_LOCK_UNTIL', '0');
+  Logger.log('KILL KEY (shown once, copy it now): ' + key);
+  return 'Kill key created. Open the Execution log and copy the key; it is not stored anywhere in readable form.';
+}
+
+function kill_(p) {
+  var props = PropertiesService.getScriptProperties();
+  var hash = props.getProperty('KILL_HASH');
+  var now = Date.now();
+  if (!hash) throw appError_('FORBIDDEN', 'Not allowed.');
+  if (now < Number(props.getProperty('KILL_LOCK_UNTIL') || 0)) throw appError_('FORBIDDEN', 'Too many wrong attempts. Try again later.');
+  var key = String(p.key || '').trim();
+  if (!key || sha256Hex_(key) !== hash) {
+    var fails = Number(props.getProperty('KILL_FAILS') || 0) + 1;
+    props.setProperty('KILL_FAILS', String(fails));
+    if (fails >= 5) { props.setProperty('KILL_LOCK_UNTIL', String(now + 60 * 60 * 1000)); props.setProperty('KILL_FAILS', '0'); }
+    throw appError_('FORBIDDEN', 'Not allowed.');
+  }
+  if (String(p.phrase || '').trim() !== KILL_PHRASE) throw appError_('INVALID', 'Type the confirmation phrase exactly: ' + KILL_PHRASE);
+  destroyAll_();
+  return { destroyed: true };
+}
+
+function destroyAll_() {
+  var props = PropertiesService.getScriptProperties();
+  props.setProperty('DESTROYED', '1'); // from now on every request is refused
+  var errors = [];
+  function attempt(fn) { try { fn(); } catch (e) { errors.push(String(e && e.message || e)); } }
+  attempt(function () { ScriptApp.getProjectTriggers().forEach(function (t) { ScriptApp.deleteTrigger(t); }); });
+  var folderId = null;
+  attempt(function () { folderId = setting_('PhotoFolderId'); });
+  attempt(function () { if (folderId) DriveApp.getFolderById(folderId).setTrashed(true); });
+  var ss = null;
+  attempt(function () { ss = book_(); });
+  if (ss) {
+    attempt(function () {
+      var all = ss.getSheets();
+      all.forEach(function (sh) { try { sh.clear(); } catch (e) { errors.push(String(e && e.message || e)); } });
+      for (var i = all.length - 1; i >= 1; i--) { try { ss.deleteSheet(all[i]); } catch (e) { errors.push(String(e && e.message || e)); } }
+      all[0].setName('Destroyed');
+    });
+    attempt(function () { DriveApp.getFileById(ss.getId()).setTrashed(true); });
+  }
+  attempt(function () {
+    var keep = props.getProperty('DESTROYED');
+    props.deleteAllProperties();
+    props.setProperty('DESTROYED', keep);
+  });
+  attempt(function () { CacheService.getScriptCache().removeAll(Object.keys(SCHEMA).map(function (n) { return 'tbl_' + n + '_n'; })); });
+  return errors;
+}
+
 function doGet() {
   return json_({ ok: true, app: 'Foodlabs Asset System', version: APP_VERSION });
 }
@@ -652,6 +724,9 @@ function json_(obj) {
 /** Routes one request. Exposed separately from doPost for tests. */
 function handle_(req) {
   MEMO_ = {};
+  var props = PropertiesService.getScriptProperties();
+  if (props.getProperty('DESTROYED') === '1') throw appError_('GONE', 'This system has been shut down.');
+  if (req.action === 'kill') return kill_(req.payload || {});
   var identity = verifyToken_(req.token);
   ensureDataFixed_();
   var user = resolveUser_(identity);

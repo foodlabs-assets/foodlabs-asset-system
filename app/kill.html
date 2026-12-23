@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Emergency shutdown</title>
+  <script src="config.js"></script>
+  <style>
+    body { font-family: system-ui, Arial, sans-serif; background: #fff5f5; color: #222; margin: 0; padding: 24px; }
+    main { max-width: 460px; margin: 8vh auto 0; background: #fff; border: 2px solid #b00020; border-radius: 12px; padding: 22px; }
+    h1 { color: #b00020; font-size: 22px; margin: 0 0 8px; }
+    label { display: block; margin: 14px 0 4px; font-weight: 600; }
+    input { width: 100%; box-sizing: border-box; padding: 10px; font: inherit; border: 1px solid #999; border-radius: 8px; }
+    button { margin-top: 18px; width: 100%; padding: 12px; font: inherit; font-weight: 700; color: #fff; background: #b00020; border: 0; border-radius: 8px; cursor: pointer; }
+    button:disabled { opacity: .5; }
+    #msg { margin-top: 14px; font-weight: 600; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Emergency shutdown</h1>
+  <p>This permanently erases the Foodlabs Asset System data sheet and all photos, then shuts the system down. It cannot be undone.</p>
+  <label for="key">Secret key</label>
+  <input id="key" type="password" autocomplete="off">
+  <label for="phrase">Type DESTROY EVERYTHING to confirm</label>
+  <input id="phrase" type="text" autocomplete="off">
+  <button id="go" type="button">Destroy everything</button>
+  <div id="msg" role="status"></div>
+</main>
+<script>
+  document.getElementById('go').addEventListener('click', function () {
+    var btn = this, msg = document.getElementById('msg');
+    btn.disabled = true; msg.textContent = 'Working…';
+    fetch(window.FAS_CONFIG.backendUrl, {
+      method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action: 'kill', payload: { key: document.getElementById('key').value, phrase: document.getElementById('phrase').value } })
+    }).then(function (r) { return r.json(); }).then(function (res) {
+      if (res.ok) { msg.style.color = '#0a7a2f'; msg.textContent = 'Done. The system is shut down and the data is erased.'; }
+      else { msg.style.color = '#b00020'; msg.textContent = res.error && res.error.code === 'GONE' ? 'Already shut down.' : (res.error && res.error.message || 'Refused.'); btn.disabled = false; }
+    }).catch(function () { msg.style.color = '#b00020'; msg.textContent = 'Could not reach the server. Try again.'; btn.disabled = false; });
+  });
+</script>
+</body>
+</html>

@@ -61,6 +61,8 @@ function makeEnv() {
         });
       },
       appendRow(row) { data.push(row.slice()); },
+      clear() { data.length = 0; return sh; },
+      setName(n2) { sh.name = n2; },
       setFrozenRows() {},
       getProtections() { return sh.protections; },
       getMaxRows: () => Math.max(data.length, 1000),
@@ -89,7 +91,8 @@ function makeEnv() {
     PropertiesService: {
       getScriptProperties: () => ({
         getProperty: (k) => (k in props ? props[k] : null),
-        setProperty: (k, v) => { props[k] = v; }
+        setProperty: (k, v) => { props[k] = v; },
+        deleteAllProperties: () => { Object.keys(props).forEach((k) => delete props[k]); }
       })
     },
     CacheService: {
@@ -113,6 +116,7 @@ function makeEnv() {
       }
     },
     Utilities: {
+      getUuid: () => crypto.randomUUID(),
       DigestAlgorithm: { SHA_256: 'sha256' },
       computeDigest: (_, s) => Array.from(crypto.createHash('sha256').update(s).digest()),
       base64EncodeWebSafe: (bytes) => Buffer.from(bytes).toString('base64url'),
@@ -125,15 +129,18 @@ function makeEnv() {
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
     DriveApp: (() => {
       const files = {};
+      const trashedFiles = {};
       let n = 0;
-      const folder = { getId: () => 'folder-1', createFile: (blob) => { const id = 'file-' + (++n); files[id] = blob; return { getId: () => id }; } };
+      const folder = { trashed: false, setTrashed(v) { this.trashed = v; }, getId: () => 'folder-1', createFile: (blob) => { const id = 'file-' + (++n); files[id] = blob; return { getId: () => id }; } };
       return {
         _files: files,
         createFolder: () => folder,
         getFolderById: () => folder,
-        getFileById: (id) => ({ getBlob: () => files[id] })
+        getFileById: (id) => (trashedFiles[id] = trashedFiles[id] || { trashed: false, setTrashed(v) { this.trashed = v; }, getBlob: () => files[id] })
       };
     })(),
+    Logger: { log: (x) => { (ctx.__log = ctx.__log || []).push(x); } },
+    ScriptApp: { getProjectTriggers: () => [], deleteTrigger() {} },
     Session: { getEffectiveUser: () => ({ getEmail: () => 'osama@foodlabs.com.kw' }) },
     ContentService: {
       MimeType: { JSON: 'json' },
