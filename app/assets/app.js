@@ -2022,6 +2022,24 @@
     var serial = h('input', { type: 'text', maxlength: '80', value: asset.SerialNo || '' });
     var cond = selectEl([{ id: 'New', name: 'New' }, { id: 'Used', name: 'Used' }, { id: 'Damaged', name: 'Damaged' }], asset.Condition || '', { required: true });
     var notes = h('input', { type: 'text', maxlength: '300', value: asset.Notes || '' });
+    var have = (asset.Photos || []).length, room = Math.max(0, 6 - have);
+    var photoInput = h('input', { type: 'file', accept: 'image/*', capture: 'environment', multiple: true });
+    var thumbs = h('div', { class: 'thumbs' });
+    var newPhotos = [];
+    photoInput.addEventListener('change', function () {
+      var files = Array.prototype.slice.call(photoInput.files || []);
+      photoInput.value = '';
+      files.slice(0, room - newPhotos.length).forEach(function (f) {
+        compressImage(f).then(function (data) {
+          newPhotos.push(data);
+          var t = h('div', { class: 'thumb' }, h('img', { src: data, alt: '' }),
+            h('button', { type: 'button', class: 'x', 'aria-label': 'Remove photo', text: '×', onclick: function () {
+              newPhotos.splice(newPhotos.indexOf(data), 1); thumbs.removeChild(t);
+            } }));
+          thumbs.appendChild(t);
+        }).catch(function (e) { toast(e.message); });
+      });
+    });
     var err = h('div');
     var go = h('button', { class: 'btn primary', text: 'Save' });
     var ov = modal('Edit ' + asset.AssetCode, h('div', { class: 'body' }, err,
@@ -2030,6 +2048,8 @@
       h('div', { class: 'grid2' }, field('Brand', brand), field('Make', make)),
       h('div', { class: 'grid2' }, field('Model', model), field('Serial number', serial)),
       field('Condition', cond, true), field('Notes', notes),
+      field('Add photos', room ? h('div', null, h('label', { class: 'btn filebtn' }, 'Take or add photos', photoInput), thumbs) : h('div', { class: 'muted', text: 'This asset already has 6 photos.' }), false,
+        'It has ' + have + ' photo(s). Up to 6 in all.'),
       h('div', { class: 'muted small', text: 'Place and department change with Move to another location. Cost and dates change in Matching. Every change is logged.' })), go);
     go.addEventListener('click', function () {
       clear(err);
@@ -2040,7 +2060,7 @@
       if (missing.length) { err.appendChild(h('div', { class: 'error', text: 'Fill in: ' + missing.join(', ') + '.' })); return; }
       go.disabled = true;
       api('updateAsset', { code: asset.AssetCode, asset: { Name: name.value.trim(), CategoryId: cat.value, TypeId: type.value, BrandId: brand.value,
-        MakeId: make.value, Model: model.value, SerialNo: serial.value, Condition: cond.value, Notes: notes.value } })
+        MakeId: make.value, Model: model.value, SerialNo: serial.value, Condition: cond.value, Notes: notes.value }, photos: newPhotos })
         .then(function (d) { ov.close(); toast('Saved'); rerender(d.asset, d.context); })
         .catch(function (e) { err.appendChild(h('div', { class: 'error', text: e.message })); go.disabled = false; });
     });

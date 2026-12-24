@@ -10,7 +10,7 @@
  * runs on another origin and cannot send Google cookies.
  */
 
-var APP_VERSION = '0.5.6';
+var APP_VERSION = '0.5.7';
 var TZ = 'Asia/Kuwait';
 
 var ROLES = ['Admin', 'Accounting', 'Management', 'Manager', 'Technician', 'CountTeam'];
@@ -744,7 +744,7 @@ function handle_(req) {
     case 'bootstrap': return bootstrap_(user);
     case 'lookup': return lookupAsset_(user, p.code);
     case 'addMake': return addMake_(user, p.name);
-    case 'updateAsset': return updateAsset_(user, p.code, p.asset || {});
+    case 'updateAsset': return updateAsset_(user, p.code, p.asset || {}, p.photos || []);
     case 'register': return registerAsset_(user, p.code, p.asset, p.photos || [], p.newMake);
     case 'photo': return photo_(user, p.code, p.fileId);
     case 'createLabelBatch': return createLabelBatch_(user, p.quantity, p.notes);
@@ -1172,7 +1172,7 @@ function registerAsset_(user, code, input, photos, newMake) {
 }
 
 /** Accounting and Admin correct the descriptive details of an asset. Place, status and money have their own steps. */
-function updateAsset_(user, code, input) {
+function updateAsset_(user, code, input, photos) {
   requireAccounting_(user);
   var parsed = parseCode_(code);
   if (!parsed) throw appError_('INVALID', 'That is not an asset code.');
@@ -1196,6 +1196,13 @@ function updateAsset_(user, code, input) {
     Object.keys(rec).forEach(function (k) {
       if (normForCompare_(a[k]) !== normForCompare_(rec[k])) { upd[k] = rec[k]; changes.push([k, a[k], rec[k]]); }
     });
+    var existing = splitIds_(a.Photos);
+    photos = photos || [];
+    if (photos.length) {
+      if (existing.length + photos.length > 6) throw appError_('INVALID', 'An asset can hold up to 6 photos. It has ' + existing.length + ' now.');
+      upd.Photos = existing.concat(savePhotos_(a.AssetCode, photos, existing.length)).join(',');
+      changes.push(['Photos', existing.length + ' photo(s)', (existing.length + photos.length) + ' photo(s)']);
+    }
     if (!changes.length) return { asset: assetView_(a, true), context: assetContext_(user, a) };
     upd.UpdatedAt = now_(); upd.UpdatedBy = user.Email;
     updateRow_('Assets', a.__row, upd);
@@ -1271,7 +1278,7 @@ function photoFolder_() {
   return folder;
 }
 
-function savePhotos_(code, photos) {
+function savePhotos_(code, photos, offset) {
   if (!photos.length) return [];
   if (photos.length > 6) throw appError_('INVALID', 'Up to 6 photos at a time.');
   var folder = photoFolder_();
@@ -1280,7 +1287,7 @@ function savePhotos_(code, photos) {
     if (!m) throw appError_('INVALID', 'Photos must be JPEG, PNG or WebP images.');
     var bytes = Utilities.base64Decode(m[2]);
     if (bytes.length > 2500000) throw appError_('INVALID', 'A photo is too large.');
-    var blob = Utilities.newBlob(bytes, 'image/' + m[1], code + '-' + (i + 1) + '.' + (m[1] === 'jpeg' ? 'jpg' : m[1]));
+    var blob = Utilities.newBlob(bytes, 'image/' + m[1], code + '-' + (i + 1 + (offset || 0)) + '.' + (m[1] === 'jpeg' ? 'jpg' : m[1]));
     return folder.createFile(blob).getId();
   });
 }

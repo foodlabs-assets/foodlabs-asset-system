@@ -490,6 +490,13 @@ test('edit asset: accounting corrects details, others cannot, everything is logg
   assert.strictEqual(upd.data.asset.LocationId, 'LOC-002', 'place is not changed here');
   assert.strictEqual(upd.data.context.canEditAsset, true);
   assert(JSON.stringify(env.sheets.AuditLog.data).includes('Rational combi'), 'the change is in the audit log');
+  const img2 = 'data:image/jpeg;base64,' + Buffer.from('morejpeg').toString('base64');
+  const before = env.call('t-osama', 'lookup', { code: 'FL-000001' }).data.asset.Photos.length;
+  const more = env.call('t-osama', 'updateAsset', { code: 'FL-000001', asset: {}, photos: [img2, img2] });
+  assert(more.ok, JSON.stringify(more));
+  assert.strictEqual(more.data.asset.Photos.length, before + 2, 'photos are added, old ones stay');
+  assert.strictEqual(env.call('t-osama', 'updateAsset', { code: 'FL-000001', asset: {}, photos: [img2, img2, img2, img2, img2] }).error.code, 'INVALID', 'six photos at most');
+  assert.strictEqual(env.call('t-osama', 'lookup', { code: 'FL-000001' }).data.asset.Photos.length, before + 2, 'a refused add changes nothing');
   assert.strictEqual(env.call('t-osama', 'updateAsset', { code: 'FL-000001', asset: { Name: '' } }).error.code, 'INVALID', 'name is required');
   assert.strictEqual(env.call('t-osama', 'updateAsset', { code: 'FL-000555', asset: { Name: 'x' } }).error.code, 'NOT_FOUND');
   assert(env.call('t-count', 'updateAsset', { code: 'FL-000001', asset: { Name: 'Hacked' } }).error, 'count team cannot edit');

@@ -101,9 +101,11 @@ try:
         pg.wait_for_selector('.modal input[value="Fridge"], [role=dialog] input[value="Fridge"], input[value="Fridge"]')
         nm = pg.locator('input[value="Fridge"]').first
         nm.fill('Walk-in fridge')
-        pg.fill('.modal .field:has(label:text-is("Model")) input >> nth=0', 'WF-1') if pg.locator('.modal').count() else None
+        pg.set_input_files('input[type=file]', files=[{'name': 'b.png', 'mimeType': 'image/png', 'buffer': png()}])
+        pg.wait_for_selector('.thumb img')
         pg.click('button:text-is("Save")')
         pg.wait_for_selector('text=Walk-in fridge')
+        assert len(call('osama', 'lookup', {'code': 'FL-000001'})['asset']['Photos']) == 2
         assert call('osama', 'lookup', {'code': 'FL-000001'})['asset']['Name'] == 'Walk-in fridge'
         browser.close()
     assert not errors, errors
