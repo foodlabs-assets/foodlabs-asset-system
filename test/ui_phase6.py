@@ -59,20 +59,42 @@ try:
         dlg = pg.locator('.dialog')
         dlg.locator('input[type=text]').first.fill('Kitchen camera 2')
         sels = dlg.locator('select')
-        sels.nth(0).select_option(index=1)
-        assert sels.nth(1).locator('option').count() >= 2, 'types follow the category'
         sels.nth(1).select_option(index=1)
-        sels.nth(2).select_option(index=1); sels.nth(3).select_option(index=1)
+        assert sels.nth(2).locator('option').count() >= 2, 'types follow the category'
+        sels.nth(2).select_option(index=1)
+        sels.nth(3).select_option(index=1); sels.nth(4).select_option(index=1)
         dlg.locator('input[type=date]').fill('2027-03-10')
         dlg.locator('input[type=number]').first.fill('600')
         pg.screenshot(path=f'{SHOTS}/p6-01-form.png', full_page=True)
         dlg.locator('button:has-text("Save")').click()
         pg.wait_for_selector('text=Recorded as FLX-000001')
+        # an old asset: recorded now with a photo, waits in Matching
+        import struct, zlib
+        raw = b'\x00' + b'\xff\x00\x00' * 4
+        def chunk(t, d): return struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)
+        png = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 4, 4, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(raw * 4)) + chunk(b'IEND', b'')
+        pg.click('button:has-text("Add without label")')
+        pg.wait_for_selector('.dialog')
+        dlg = pg.locator('.dialog')
+        dlg.locator('select').first.select_option('old')
+        assert not dlg.locator('input[type=date]').is_visible(), 'no money fields for an old asset'
+        dlg.locator('input[type=text]').first.fill('Old camera')
+        sels = dlg.locator('select')
+        sels.nth(1).select_option(index=1); sels.nth(2).select_option(index=1)
+        sels.nth(3).select_option(index=1); sels.nth(4).select_option(index=1)
+        dlg.locator('button:has-text("Save")').click()
+        dlg.locator('.error >> text=photo').wait_for()
+        dlg.locator('input[type=file]').set_input_files(files=[{'name': 'o.png', 'mimeType': 'image/png', 'buffer': png}])
+        dlg.locator('.thumb img').wait_for()
+        dlg.locator('button:has-text("Save")').click()
+        pg.wait_for_selector('text=Recorded as FLX-000002')
         pg.goto('http://localhost:%s/index.html#/scan' % PORT_S)
         pg.wait_for_selector('input[type=text], input[type=search]')
         browser.close()
     rows = call('osama', 'search', {'q': 'Kitchen camera'})
     assert 'FLX-000001' in json.dumps(rows)
+    old = call('osama', 'lookup', {'code': 'FLX-000002'})['asset']
+    assert old['Status'] == 'Under review' and old['Cost'] == '' and len(old['Photos']) == 1
     assert not errors, errors
     print('UI phase 6 passed')
 finally:

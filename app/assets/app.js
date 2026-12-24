@@ -1223,22 +1223,54 @@
     }
     f.CategoryId.addEventListener('change', fillTypes);
     fillTypes();
+    var kind = selectEl([{ id: 'new', name: 'New purchase after the cut-over' }, { id: 'old', name: 'Old asset: link it to the old register later' }], 'new', { required: true });
+    kind.setAttribute('data-plain', '');
+    var photoInput = h('input', { type: 'file', accept: 'image/*', capture: 'environment', multiple: true });
+    var thumbs = h('div', { class: 'thumbs' });
+    var photos = [];
+    photoInput.addEventListener('change', function () {
+      var files = Array.prototype.slice.call(photoInput.files || []);
+      photoInput.value = '';
+      files.slice(0, 6 - photos.length).forEach(function (file) {
+        compressImage(file).then(function (data) {
+          photos.push(data);
+          var t = h('div', { class: 'thumb' }, h('img', { src: data, alt: '' }),
+            h('button', { type: 'button', class: 'x', 'aria-label': 'Remove photo', text: '×', onclick: function () {
+              photos.splice(photos.indexOf(data), 1); thumbs.removeChild(t);
+            } }));
+          thumbs.appendChild(t);
+        }).catch(function (e) { toast(e.message); });
+      });
+    });
+    var moneyBox = h('div', null,
+      h('div', { class: 'grid2' }, field('Purchase date', f.PurchaseDate, true), field('Cost', f.Cost, true)),
+      h('div', { class: 'grid2' }, field('Useful life (months)', f.LifeMonths), field('Supplier', f.Supplier)),
+      field('Invoice number', f.InvoiceNo));
+    var photoBox = h('div', { style: 'display:none' }, field('Photos', h('div', null, h('label', { class: 'btn filebtn' }, 'Take or add photos', photoInput), thumbs), true, 'At least 1, up to 6.'));
+    var hint = h('div', { class: 'muted small', text: 'For purchases made after the cut-over. Older assets come from the old register.' });
+    kind.addEventListener('change', function () {
+      var old = kind.value === 'old';
+      moneyBox.style.display = old ? 'none' : '';
+      photoBox.style.display = old ? '' : 'none';
+      hint.textContent = old
+        ? 'The asset is recorded now with no money. It waits in Matching; when you find its line in the old register, tick it there.'
+        : 'For purchases made after the cut-over. Older assets come from the old register.';
+    });
     var err = h('div');
     var go = h('button', { class: 'btn primary', text: 'Save' });
     var ov = modal('Add an asset without a label', h('div', { class: 'body' }, err,
-      h('div', { class: 'muted small', text: 'For purchases made after the cut-over. Older assets come from the old register.' }),
+      field('What is it?', kind, true), hint,
       field('Name', f.Name, true),
       h('div', { class: 'grid2' }, field('Category', f.CategoryId, true), field('Type', f.TypeId)),
       h('div', { class: 'grid2' }, field('Location', f.LocationId, true), field('Department', f.DepartmentId, true)),
-      field('Brand', f.BrandId),
-      h('div', { class: 'grid2' }, field('Purchase date', f.PurchaseDate, true), field('Cost', f.Cost, true)),
-      h('div', { class: 'grid2' }, field('Useful life (months)', f.LifeMonths), field('Supplier', f.Supplier)),
-      field('Invoice number', f.InvoiceNo)), go);
+      field('Brand', f.BrandId), moneyBox, photoBox), go);
     go.addEventListener('click', function () {
       var asset = {};
       Object.keys(f).forEach(function (k) { asset[k] = f[k].value; });
+      var old = kind.value === 'old';
+      if (old) { asset.Pending = true; if (!photos.length) { clear(err); err.appendChild(h('div', { class: 'error', text: 'Add at least one photo.' })); return; } }
       go.disabled = true;
-      api('createNoLabel', { asset: asset }).then(function (d) { applySnapshot(d.snapshot); ov.close(); toast('Recorded as ' + d.code); renderMatching(); })
+      api('createNoLabel', { asset: asset, photos: old ? photos : [] }).then(function (d) { applySnapshot(d.snapshot); ov.close(); toast('Recorded as ' + d.code); renderMatching(); })
         .catch(function (e) { clear(err); err.appendChild(h('div', { class: 'error', text: e.message })); go.disabled = false; });
     });
   }

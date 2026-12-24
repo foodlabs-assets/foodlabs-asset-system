@@ -479,6 +479,26 @@ test('kill switch: with the Drive API service it deletes for good, no Trash', ()
   assert.strictEqual(e7.ctx.DriveApp.getFileById('mock-sheet-id').trashed, false, 'not merely trashed');
 });
 
+test('old asset without a label: recorded now, matched to its old-register line later', () => {
+  const img = 'data:image/jpeg;base64,' + Buffer.from('fakejpeg').toString('base64');
+  const a = { Pending: true, Name: 'Old mixer', CategoryId: 'CAT-001', TypeId: typeId, LocationId: 'LOC-002', DepartmentId: 'DEP-001' };
+  assert.strictEqual(env.call('t-count', 'createNoLabel', { asset: a, photos: [img] }).error.code, 'FORBIDDEN');
+  assert.strictEqual(env.call('t-osama', 'createNoLabel', { asset: a, photos: [] }).error.code, 'INVALID', 'a photo is required');
+  const r = env.call('t-osama', 'createNoLabel', { asset: a, photos: [img] });
+  assert(r.ok, JSON.stringify(r));
+  assert(/^FLX-\d{6}$/.test(r.data.code), r.data.code);
+  const rec = r.data.snapshot.assets.find((x) => x.AssetCode === r.data.code);
+  assert.strictEqual(rec.Status, 'Under review', 'waits in Matching');
+  assert.strictEqual(rec.Cost, '', 'no money yet');
+  const m = env.call('t-osama', 'match', { lineId: 'NEW-002', allocations: [{ code: r.data.code, cost: 300, accum: 100 }] });
+  assert(m.ok, JSON.stringify(m));
+  const done = m.data.assets.find((x) => x.AssetCode === r.data.code);
+  assert.strictEqual(done.Status, 'Active');
+  assert.strictEqual(Number(done.Cost), 300);
+  assert.strictEqual(done.PurchaseDate, '2024-05-01');
+  assert.strictEqual(env.call('t-osama', 'lookup', { code: r.data.code }).data.asset.Photos.length, 1);
+});
+
 test('edit asset: accounting corrects details, others cannot, everything is logged', () => {
   const t2 = env.call('t-osama', 'save', { table: 'Types', isNew: true, record: { Name: 'Fryer', CategoryId: 'CAT-001' } });
   assert(t2.ok, JSON.stringify(t2));

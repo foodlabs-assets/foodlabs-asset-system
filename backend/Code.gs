@@ -10,7 +10,7 @@
  * runs on another origin and cannot send Google cookies.
  */
 
-var APP_VERSION = '0.5.7';
+var APP_VERSION = '0.5.8';
 var TZ = 'Asia/Kuwait';
 
 var ROLES = ['Admin', 'Accounting', 'Management', 'Manager', 'Technician', 'CountTeam'];
@@ -754,7 +754,7 @@ function handle_(req) {
     case 'unmatch': return unmatchLine_(user, p.lineId);
     case 'markLine': return markLine_(user, p.lineId, p.status, p.note);
     case 'createFromLine': return createFromLine_(user, p.lineId, p.asset || {});
-    case 'createNoLabel': return createNoLabel_(user, p.asset || {});
+    case 'createNoLabel': return createNoLabel_(user, p.asset || {}, p.photos || []);
     case 'setFinance': return setFinance_(user, p.code, p.values || {});
     case 'recon': return recon_(user);
     case 'list': return listTable_(user, p.table);
@@ -1497,7 +1497,7 @@ function createFromLine_(user, lineId, input) {
  * Gets a code FLX-…, depreciates from the month after purchase, is not part of a stock count.
  * Assets bought before the cut-over come from the old register, not from here.
  */
-function createNoLabel_(user, input) {
+function createNoLabel_(user, input, photos) {
   requireAccounting_(user);
   if (!input || typeof input !== 'object') throw appError_('INVALID', 'Nothing to save.');
   return withLock_(function () {
@@ -1514,20 +1514,29 @@ function createNoLabel_(user, input) {
     if (!rec.LocationId) throw appError_('INVALID', 'Choose a location.');
     var type = rec.TypeId ? findBy_(readTable_('Types'), 'TypeId', rec.TypeId) : null;
     if (type && String(type.CategoryId) !== String(rec.CategoryId)) throw appError_('INVALID', 'That type belongs to another category.');
-    var date = String(input.PurchaseDate || '').trim();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw appError_('INVALID', 'Enter the purchase date as YYYY-MM-DD.');
-    var cost = Number(input.Cost);
-    if (!(cost > 0)) throw appError_('INVALID', 'Enter the cost.');
-    var life = input.LifeMonths === '' || input.LifeMonths === undefined || input.LifeMonths === null ? Number(cat.UsefulLifeMonths) : Number(input.LifeMonths);
-    if (!(life >= 1) || Math.floor(life) !== life) throw appError_('INVALID', 'Enter the useful life in months, or set it on the category.');
-    var pdIdx = monthIdx_(date.slice(0, 7));
-    if (isNaN(pdIdx)) throw appError_('INVALID', 'The purchase date is not valid.');
-    if (pdIdx < monthIdx_(cutoverMonth_())) {
-      throw appError_('INVALID', 'Assets bought before ' + cutoverMonth_() + ' come from the old register. Use Matching.');
-    }
-    var runs = runsApproved_();
-    if (runs.length && pdIdx + 1 <= monthIdx_(runs[runs.length - 1].Period)) {
-      throw appError_('INVALID', 'Depreciation of ' + monthStr_(pdIdx + 1) + ' is already approved. Reopen the month first, or use a later purchase date.');
+    // An old asset that is in the old register but not yet matched: recorded now, linked to its line later in Matching.
+    var pending = input.Pending === true || input.Pending === 'true';
+    var date = '', cost = 0, life = '';
+    if (pending) {
+      photos = photos || [];
+      if (!photos.length) throw appError_('INVALID', 'Add at least one photo of the asset.');
+      if (photos.length > 6) throw appError_('INVALID', 'Up to 6 photos.');
+    } else {
+      date = String(input.PurchaseDate || '').trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw appError_('INVALID', 'Enter the purchase date as YYYY-MM-DD.');
+      cost = Number(input.Cost);
+      if (!(cost > 0)) throw appError_('INVALID', 'Enter the cost.');
+      life = input.LifeMonths === '' || input.LifeMonths === undefined || input.LifeMonths === null ? Number(cat.UsefulLifeMonths) : Number(input.LifeMonths);
+      if (!(life >= 1) || Math.floor(life) !== life) throw appError_('INVALID', 'Enter the useful life in months, or set it on the category.');
+      var pdIdx = monthIdx_(date.slice(0, 7));
+      if (isNaN(pdIdx)) throw appError_('INVALID', 'The purchase date is not valid.');
+      if (pdIdx < monthIdx_(cutoverMonth_())) {
+        throw appError_('INVALID', 'Assets bought before ' + cutoverMonth_() + ' come from the old register. Use Matching.');
+      }
+      var runs = runsApproved_();
+      if (runs.length && pdIdx + 1 <= monthIdx_(runs[runs.length - 1].Period)) {
+        throw appError_('INVALID', 'Depreciation of ' + monthStr_(pdIdx + 1) + ' is already approved. Reopen the month first, or use a later purchase date.');
+      }
     }
     var assets = readTableFromSheet_('Assets');
     var pre = labelPrefix_() + 'X-';
@@ -1536,14 +1545,20 @@ function createNoLabel_(user, input) {
     var code = pre + pad_(max + 1, 6);
     var stamp = now_();
     rec.AssetCode = code;
-    rec.Condition = 'New';
-    rec.Status = 'Active';
-    rec.Notes = ('No label' + (rec.Notes ? ' · ' + rec.Notes : ''));
-    rec.RegisteredAt = stamp; rec.RegisteredBy = user.Email; rec.MatchedAt = stamp; rec.MatchedBy = user.Email;
-    rec.PurchaseDate = date; rec.Cost = round3_(cost); rec.LifeMonths = life;
+    rec.Condition = pending ? 'Used' : 'New';
+    rec.Notes = ('No label' + (pending ? ' · waiting to match the old register' : '') + (rec.Notes ? ' · ' + rec.Notes : ''));
+    rec.RegisteredAt = stamp; rec.RegisteredBy = user.Email;
     rec.UpdatedAt = stamp; rec.UpdatedBy = user.Email;
+    if (pending) {
+      rec.Status = 'Under review';
+      rec.Photos = savePhotos_(code, photos).join(',');
+    } else {
+      rec.Status = 'Active';
+      rec.MatchedAt = stamp; rec.MatchedBy = user.Email;
+      rec.PurchaseDate = date; rec.Cost = round3_(cost); rec.LifeMonths = life;
+    }
     appendRow_('Assets', rec);
-    audit_(user.Email, 'Assets', code, 'create', '', '', 'no-label asset, new purchase');
+    audit_(user.Email, 'Assets', code, 'create', '', '', pending ? 'no-label asset, old register, waiting to match' : 'no-label asset, new purchase');
     return { code: code, snapshot: financeSnapshot_() };
   });
 }
