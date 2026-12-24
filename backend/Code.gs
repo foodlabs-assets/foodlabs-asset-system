@@ -10,7 +10,7 @@
  * runs on another origin and cannot send Google cookies.
  */
 
-var APP_VERSION = '0.5.5';
+var APP_VERSION = '0.5.6';
 var TZ = 'Asia/Kuwait';
 
 var ROLES = ['Admin', 'Accounting', 'Management', 'Manager', 'Technician', 'CountTeam'];
@@ -744,6 +744,7 @@ function handle_(req) {
     case 'bootstrap': return bootstrap_(user);
     case 'lookup': return lookupAsset_(user, p.code);
     case 'addMake': return addMake_(user, p.name);
+    case 'updateAsset': return updateAsset_(user, p.code, p.asset || {});
     case 'register': return registerAsset_(user, p.code, p.asset, p.photos || [], p.newMake);
     case 'photo': return photo_(user, p.code, p.fileId);
     case 'createLabelBatch': return createLabelBatch_(user, p.quantity, p.notes);
@@ -1167,6 +1168,40 @@ function registerAsset_(user, code, input, photos, newMake) {
     appendRow_('Assets', rec);
     audit_(user.Email, 'Assets', parsed.code, 'create', '', '', 'registered at ' + rec.LocationId);
     return { asset: assetView_(rec, isFinance_(user)) };
+  });
+}
+
+/** Accounting and Admin correct the descriptive details of an asset. Place, status and money have their own steps. */
+function updateAsset_(user, code, input) {
+  requireAccounting_(user);
+  var parsed = parseCode_(code);
+  if (!parsed) throw appError_('INVALID', 'That is not an asset code.');
+  return withLock_(function () {
+    var a = findBy_(readTableFromSheet_('Assets'), 'AssetCode', parsed.code);
+    if (!a) throw appError_('NOT_FOUND', 'Asset not found.');
+    var rec = {};
+    ['Name', 'CategoryId', 'TypeId', 'BrandId', 'MakeId', 'Model', 'SerialNo', 'Condition', 'Notes'].forEach(function (k) {
+      if (input[k] === undefined) { rec[k] = a[k] === undefined ? '' : a[k]; return; }
+      var f = fieldOf_('Assets', k);
+      rec[k] = coerce_(f, input[k]);
+      if (f.required && rec[k] === '') throw appError_('INVALID', f.label + ' is required.');
+    });
+    checkRefs_('Assets', rec);
+    var type = findBy_(readTable_('Types'), 'TypeId', rec.TypeId);
+    if (type && String(type.CategoryId) !== String(rec.CategoryId)) throw appError_('INVALID', 'That type belongs to another category.');
+    if (String(rec.CategoryId) !== String(a.CategoryId) && a.Cost !== '' && Number(a.Cost) > 0 && runsApproved_().length) {
+      throw appError_('INVALID', 'The category cannot change after a depreciation month was approved. Ask an admin to reopen the last month first.');
+    }
+    var upd = {}, changes = [];
+    Object.keys(rec).forEach(function (k) {
+      if (normForCompare_(a[k]) !== normForCompare_(rec[k])) { upd[k] = rec[k]; changes.push([k, a[k], rec[k]]); }
+    });
+    if (!changes.length) return { asset: assetView_(a, true), context: assetContext_(user, a) };
+    upd.UpdatedAt = now_(); upd.UpdatedBy = user.Email;
+    updateRow_('Assets', a.__row, upd);
+    changes.forEach(function (c) { audit_(user.Email, 'Assets', a.AssetCode, 'update', c[0], normForCompare_(c[1]), normForCompare_(c[2])); });
+    var fresh = findBy_(readTableFromSheet_('Assets'), 'AssetCode', a.AssetCode);
+    return { asset: assetView_(fresh, true), context: assetContext_(user, fresh) };
   });
 }
 
@@ -1766,6 +1801,7 @@ function assetContext_(user, asset) {
     transfer: tr ? transferView_(tr) : null,
     canRequestMaintenance: asset.Status !== 'Disposed' && asset.Status !== 'Missing' && canActOnAsset_(user, asset),
     canEditWarranty: user.Role === 'Accounting' || user.Role === 'Admin',
+    canEditAsset: user.Role === 'Accounting' || user.Role === 'Admin',
     canRequestDisposal: ['Active', 'In maintenance', 'Missing'].indexOf(asset.Status) !== -1 && canActOnAsset_(user, asset) && !isAdmin_(user)
       && !readTable_('Disposals').some(function (d) { return d.AssetCode === asset.AssetCode && d.Status === 'Requested'; }),
     canDispose: ['Active', 'In maintenance', 'Missing'].indexOf(asset.Status) !== -1 && isAdmin_(user),

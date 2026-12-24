@@ -1984,6 +1984,7 @@
     if (ctx.canChangeLife) acts.appendChild(h('button', { class: 'btn', text: 'Change remaining life', onclick: function () {
       lifeDialog(asset, function () { refreshAsset(asset.AssetCode, rerender); });
     } }));
+    if (ctx.canEditAsset) acts.appendChild(h('button', { class: 'btn', text: 'Edit asset', onclick: function () { editAssetDialog(asset, rerender); } }));
     if (ctx.canEditWarranty) acts.appendChild(h('button', { class: 'btn', text: asset.WarrantyEnd ? 'Edit warranty' : 'Add warranty', onclick: function () { warrantyDialog(asset, rerender); } }));
     if (acts.childNodes.length) box.appendChild(h('div', { class: 'card' }, acts));
     if (ctx.openDisposal) box.appendChild(h('div', { class: 'card notice' }, h('div', { class: 'strong', text: 'Disposal waiting for accounting: ' + ctx.openDisposal.Reason }),
@@ -2000,6 +2001,49 @@
         ctx.history, requestRow, 'No closed requests.'));
     }
     return box;
+  }
+  function editAssetDialog(asset, rerender) {
+    var L = state.lists;
+    var name = h('input', { type: 'text', maxlength: '120', value: asset.Name || '' });
+    var cat = selectEl(L.Categories, asset.CategoryId || '', { required: true });
+    var type = selectEl([], '', { required: true });
+    function fillTypes(keep) {
+      clear(type);
+      var opts = L.Types.filter(function (t) { return String(t.CategoryId) === cat.value; });
+      type.appendChild(h('option', { value: '', text: opts.length ? 'Choose…' : 'No types for this category yet' }));
+      opts.forEach(function (t) { type.appendChild(h('option', { value: t.id, text: t.name })); });
+      if (keep) type.value = keep;
+    }
+    fillTypes(asset.TypeId);
+    cat.addEventListener('change', function () { fillTypes(''); });
+    var brand = selectEl(L.Brands, asset.BrandId || '');
+    var make = selectEl((L.Makes || []).filter(function (m) { return m.Status !== 'Rejected'; }), asset.MakeId || '', { placeholder: 'Choose a make…' });
+    var model = h('input', { type: 'text', maxlength: '80', value: asset.Model || '' });
+    var serial = h('input', { type: 'text', maxlength: '80', value: asset.SerialNo || '' });
+    var cond = selectEl([{ id: 'New', name: 'New' }, { id: 'Used', name: 'Used' }, { id: 'Damaged', name: 'Damaged' }], asset.Condition || '', { required: true });
+    var notes = h('input', { type: 'text', maxlength: '300', value: asset.Notes || '' });
+    var err = h('div');
+    var go = h('button', { class: 'btn primary', text: 'Save' });
+    var ov = modal('Edit ' + asset.AssetCode, h('div', { class: 'body' }, err,
+      field('Name', name, true),
+      h('div', { class: 'grid2' }, field('Category', cat, true), field('Type', type, true)),
+      h('div', { class: 'grid2' }, field('Brand', brand), field('Make', make)),
+      h('div', { class: 'grid2' }, field('Model', model), field('Serial number', serial)),
+      field('Condition', cond, true), field('Notes', notes),
+      h('div', { class: 'muted small', text: 'Place and department change with Move to another location. Cost and dates change in Matching. Every change is logged.' })), go);
+    go.addEventListener('click', function () {
+      clear(err);
+      var missing = [];
+      if (!name.value.trim()) missing.push('Name');
+      if (!cat.value) missing.push('Category');
+      if (!type.value) missing.push('Type');
+      if (missing.length) { err.appendChild(h('div', { class: 'error', text: 'Fill in: ' + missing.join(', ') + '.' })); return; }
+      go.disabled = true;
+      api('updateAsset', { code: asset.AssetCode, asset: { Name: name.value.trim(), CategoryId: cat.value, TypeId: type.value, BrandId: brand.value,
+        MakeId: make.value, Model: model.value, SerialNo: serial.value, Condition: cond.value, Notes: notes.value } })
+        .then(function (d) { ov.close(); toast('Saved'); rerender(d.asset, d.context); })
+        .catch(function (e) { err.appendChild(h('div', { class: 'error', text: e.message })); go.disabled = false; });
+    });
   }
   function warrantyDialog(asset, rerender) {
     var end = h('input', { type: 'date', value: asset.WarrantyEnd || '' });

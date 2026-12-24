@@ -479,4 +479,20 @@ test('kill switch: with the Drive API service it deletes for good, no Trash', ()
   assert.strictEqual(e7.ctx.DriveApp.getFileById('mock-sheet-id').trashed, false, 'not merely trashed');
 });
 
+test('edit asset: accounting corrects details, others cannot, everything is logged', () => {
+  const t2 = env.call('t-osama', 'save', { table: 'Types', isNew: true, record: { Name: 'Fryer', CategoryId: 'CAT-001' } });
+  assert(t2.ok, JSON.stringify(t2));
+  const upd = env.call('t-osama', 'updateAsset', { code: 'FL-000001', asset: { Name: 'Rational combi', TypeId: t2.data.record.TypeId, Model: 'X1', Condition: 'Damaged' } });
+  assert(upd.ok, JSON.stringify(upd));
+  assert.strictEqual(upd.data.asset.Name, 'Rational combi');
+  assert.strictEqual(upd.data.asset.Model, 'X1');
+  assert.strictEqual(upd.data.asset.CategoryId, 'CAT-001', 'fields not sent stay as they were');
+  assert.strictEqual(upd.data.asset.LocationId, 'LOC-002', 'place is not changed here');
+  assert.strictEqual(upd.data.context.canEditAsset, true);
+  assert(JSON.stringify(env.sheets.AuditLog.data).includes('Rational combi'), 'the change is in the audit log');
+  assert.strictEqual(env.call('t-osama', 'updateAsset', { code: 'FL-000001', asset: { Name: '' } }).error.code, 'INVALID', 'name is required');
+  assert.strictEqual(env.call('t-osama', 'updateAsset', { code: 'FL-000555', asset: { Name: 'x' } }).error.code, 'NOT_FOUND');
+  assert(env.call('t-count', 'updateAsset', { code: 'FL-000001', asset: { Name: 'Hacked' } }).error, 'count team cannot edit');
+});
+
 console.log(`\n${passed} tests passed`);

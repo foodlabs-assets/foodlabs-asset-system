@@ -85,7 +85,7 @@ try:
         pg.click('text=+ Add new make')
         pg.fill('.regform input[placeholder="New make name"]', 'Rational')
         pg.click('.regform button:text-is("Add")')
-        pg.wait_for_function("document.querySelector('.regform .field:has(label) select option:checked') !== null")
+        pg.wait_for_function("(() => { const f = [...document.querySelectorAll('.regform .field')].find(x => x.querySelector('label') && x.querySelector('label').textContent.trim() === 'Make'); const s = f && f.querySelector('select'); return s && s.selectedIndex >= 0 && s.options[s.selectedIndex].text === 'Rational'; })()")
         assert pg.locator('.regform .field:has(label:text-is("Make")) select').evaluate("s => s.options[s.selectedIndex].text") == 'Rational'
         pg.set_input_files('.regform input[type=file]', files=[{'name': 'a.png', 'mimeType': 'image/png', 'buffer': png()}])
         pg.wait_for_selector('.thumb img')
@@ -94,6 +94,17 @@ try:
         pg.wait_for_selector('.notice >> text=FL-000001 registered')
         a = call('osama', 'lookup', {'code': 'FL-000001'})['asset']
         assert a['MakeId'] and len(a['Photos']) == 1
+        # accounting edits the asset from its page
+        pg.goto('http://localhost:%s/index.html#/scan/FL-000001' % PORT_S)
+        pg.reload(); pg.wait_for_selector('button:text-is("Edit asset")')
+        pg.click('button:text-is("Edit asset")')
+        pg.wait_for_selector('.modal input[value="Fridge"], [role=dialog] input[value="Fridge"], input[value="Fridge"]')
+        nm = pg.locator('input[value="Fridge"]').first
+        nm.fill('Walk-in fridge')
+        pg.fill('.modal .field:has(label:text-is("Model")) input >> nth=0', 'WF-1') if pg.locator('.modal').count() else None
+        pg.click('button:text-is("Save")')
+        pg.wait_for_selector('text=Walk-in fridge')
+        assert call('osama', 'lookup', {'code': 'FL-000001'})['asset']['Name'] == 'Walk-in fridge'
         browser.close()
     assert not errors, errors
     print('UI phase 8 passed')
