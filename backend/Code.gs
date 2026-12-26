@@ -10,7 +10,7 @@
  * runs on another origin and cannot send Google cookies.
  */
 
-var APP_VERSION = '0.5.9';
+var APP_VERSION = '0.6.0';
 var TZ = 'Asia/Kuwait';
 
 var ROLES = ['Admin', 'Accounting', 'Management', 'Manager', 'Technician', 'CountTeam'];
@@ -796,6 +796,7 @@ function handle_(req) {
     case 'dashCount': return dashCount_(user);
     case 'dashTransfers': return dashTransfers_(user);
     case 'dashQuality': return dashQuality_(user);
+    case 'dashAsset': return dashAsset_(user, p);
     default: throw appError_('BAD_REQUEST', 'Unknown action.');
   }
 }
@@ -3532,6 +3533,96 @@ function dashLocation_(user, q) {
     locations: readTable_('Locations').map(function (l) { return { id: l.LocationId, name: locName_(l.LocationId) }; }) };
 }
 
+/** The full file of one asset: data, value, places, repairs, counts, changes and disposal. */
+function dashAsset_(user, q) {
+  requireDashboard_(user);
+  var parsed = parseCode_(q && q.code);
+  if (!parsed) throw appError_('INVALID', 'That is not an asset code.');
+  var a = findBy_(readTable_('Assets'), 'AssetCode', parsed.code);
+  if (!a) throw appError_('NOT_FOUND', 'Asset not found.');
+  var lk = dashLookups_(), lines = linesIndex_(), per = dashPeriod_(q && q.asOf);
+  var types = {}; readTable_('Types').forEach(function (t) { types[t.TypeId] = t.Name; });
+  var makes = {}; readTable_('Makes').forEach(function (m) { makes[m.MakeId] = m.Name; });
+  var cat = lk.cats[a.CategoryId] || {};
+  var intangible = cat.AssetKind === 'Intangible';
+  function nameOf(field, id) {
+    if (!id) return '';
+    if (field === 'LocationId') return dashLocName_(lk, id);
+    if (field === 'DepartmentId') return lk.deps[id] || id;
+    if (field === 'CategoryId') return (lk.cats[id] || {}).Name || id;
+    if (field === 'TypeId') return types[id] || id;
+    if (field === 'BrandId') return lk.brands[id] || id;
+    if (field === 'MakeId') return makes[id] || id;
+    return id;
+  }
+  var info = {
+    code: a.AssetCode, name: a.Name, status: a.Status, category: cat.Name || '', kind: cat.AssetKind || '', type: types[a.TypeId] || '',
+    location: dashLocName_(lk, a.LocationId), department: lk.deps[a.DepartmentId] || '', brand: lk.brands[a.BrandId] || '',
+    make: makes[a.MakeId] || '', model: a.Model || '', serialNo: a.SerialNo || '', condition: a.Condition || '', notes: a.Notes || '',
+    photos: splitIds_(a.Photos).length, registeredAt: a.RegisteredAt || '', registeredBy: userName_(a.RegisteredBy),
+    lastCountAt: a.LastCountAt || '', lastCountBy: a.LastCountBy ? userName_(a.LastCountBy) : '',
+    warrantyEnd: a.WarrantyEnd || '', warrantyProvider: a.WarrantyProvider || '', missingSince: a.MissingSince || ''
+  };
+  var cost = Number(a.Cost) || 0, accum = 0, value = null;
+  if (a.Status !== 'Under review' && cost > 0) {
+    accum = round3_(Math.min(cost, accumAt_(a, per.p, lines)));
+    value = round3_(cost - accum);
+  }
+  var di = deprInfo_(a);
+  var oldLines = splitIds_(a.LegacyLineIds).map(function (id) {
+    var l = findBy_(readTable_('LegacyLines'), 'LineId', id);
+    return l ? { id: id, name: l.Name, cost: Number(l.Cost) || 0, accum: Number(l.AccumDeprDec2026) || 0 } : { id: id, name: '', cost: 0, accum: 0 };
+  });
+  var finance = {
+    asOf: per.p, purchaseDate: a.PurchaseDate || '', cost: cost, accumulated: accum, bookValue: value,
+    monthly: di.ok ? di.monthly : null, scheduleStart: di.ok ? di.start : '', monthsLeft: di.ok ? di.months : null,
+    lifeMonths: a.LifeMonths === '' ? null : Number(a.LifeMonths), openingAccum: a.OpeningAccumDepr === '' ? null : Number(a.OpeningAccumDepr),
+    remainingMonths: a.RemainingMonths === '' ? null : Number(a.RemainingMonths), supplier: a.Supplier || '', invoiceNo: a.InvoiceNo || '',
+    oldLines: oldLines, matchedAt: a.MatchedAt || '', matchedBy: a.MatchedBy ? userName_(a.MatchedBy) : '',
+    costCentres: splitIds_(a.CostCenters).map(function (id) { var c = findBy_(readTable_('CostCenters'), 'CostCenterId', id); return c ? c.Name : id; }),
+    reason: di.ok ? '' : di.reason
+  };
+  var audit = readTable_('AuditLog').filter(function (r) { return r.Table === 'Assets' && String(r.RecordId) === a.AssetCode; });
+  var places = [];
+  readTable_('Transfers').filter(function (t) { return t.AssetCode === a.AssetCode; }).forEach(function (t) {
+    places.push({ at: t.RequestedAt || '', kind: 'Transfer ' + t.TransferId, from: dashLocName_(lk, t.FromLocationId), to: dashLocName_(lk, t.ToLocationId),
+      status: t.Status, by: userName_(t.RequestedBy), receivedAt: t.ReceivedAt || '', receivedBy: t.ReceivedBy ? userName_(t.ReceivedBy) : '', reason: t.Reason || '' });
+  });
+  audit.forEach(function (r) {
+    if (r.Field !== 'LocationId' && r.Field !== 'DepartmentId') return;
+    if (r.Action !== 'update') return;
+    places.push({ at: r.Timestamp, kind: r.Field === 'LocationId' ? 'Corrected location' : 'Corrected department', from: nameOf(r.Field, r.OldValue), to: nameOf(r.Field, r.NewValue),
+      status: 'Done', by: userName_(r.User), receivedAt: '', receivedBy: '', reason: '' });
+  });
+  places.sort(function (x, y) { return String(y.at) < String(x.at) ? -1 : 1; });
+  var repairs = readTable_('Maintenance').filter(function (m) { return m.AssetCode === a.AssetCode; })
+    .sort(function (x, y) { return String(y.RequestedAt) < String(x.RequestedAt) ? -1 : 1; })
+    .map(function (m) {
+      return { id: m.RequestId, type: m.Type, priority: m.Priority, status: m.Status, requestedAt: m.RequestedAt || '', requestedBy: userName_(m.RequestedBy),
+        description: m.Description || '', technician: m.Technician ? userName_(m.Technician) : '', workNotes: m.WorkNotes || '', outcome: m.Outcome || '',
+        closedAt: m.ClosedAt || '', supplier: m.Supplier || '', invoiceNo: m.InvoiceNo || '', cost: Number(m.Cost) || 0, location: dashLocName_(lk, m.LocationId) };
+    });
+  var repairCost = round3_(repairs.reduce(function (t, r) { return t + (r.status === 'Closed' ? r.cost : 0); }, 0));
+  var counts = [];
+  readTable_('Counts').filter(function (c) { return c.Status === 'Finished' || c.Status === 'Open'; }).forEach(function (c) {
+    var res = splitIds_(c.Found).indexOf(a.AssetCode) !== -1 ? 'Found' : splitIds_(c.Elsewhere).indexOf(a.AssetCode) !== -1 ? 'Found, recorded elsewhere'
+      : splitIds_(c.Missing).indexOf(a.AssetCode) !== -1 ? 'Missing' : '';
+    if (!res) return;
+    counts.push({ id: c.CountId, at: c.FinishedAt || c.StartedAt || '', location: dashLocName_(lk, c.LocationId), result: res, by: userName_(c.FinishedBy || c.StartedBy) });
+  });
+  counts.sort(function (x, y) { return String(y.at) < String(x.at) ? -1 : 1; });
+  var disposals = readTable_('Disposals').filter(function (d) { return d.AssetCode === a.AssetCode; }).map(function (d) {
+    return { id: d.DisposalId, reason: d.Reason, status: d.Status, requestedAt: d.RequestedAt || '', requestedBy: userName_(d.RequestedBy), notes: d.Notes || '',
+      date: d.DisposalDate || '', proceeds: Number(d.Proceeds) || 0, nbv: Number(d.Nbv) || 0, gainLoss: Number(d.GainLoss) || 0, decidedAt: d.DecidedAt || '',
+      decidedBy: d.DecidedBy ? userName_(d.DecidedBy) : '', note: d.DecisionNote || '' };
+  });
+  var changes = audit.slice().reverse().slice(0, 300).map(function (r) {
+    return { at: r.Timestamp, by: userName_(r.User), action: r.Action, field: r.Field || '', from: nameOf(r.Field, r.OldValue), to: nameOf(r.Field, r.NewValue) };
+  });
+  return { asOf: per.p, intangible: intangible, info: info, finance: finance, places: places, repairs: repairs, repairCost: repairCost,
+    repairShare: value && value > 0 ? Math.round(repairCost / value * 100) : null, counts: counts, disposals: disposals, changes: changes };
+}
+
 /** Maintenance: open requests and their age, cost by category, location and asset, repair time per technician, repairs against value. */
 function dashMaintenance_(user, q) {
   requireDashboard_(user);
@@ -3570,7 +3661,7 @@ function dashMaintenance_(user, q) {
   return { year: year, openCount: open.length, older: open.filter(function (o) { return o.days > 7; }).length,
     costYear: round3_(total), avgDays: n ? Math.round(all / n * 10) / 10 : null,
     open: open.sort(function (x, y) { return y.days - x.days; }),
-    costByCategory: list(cost.category), costByLocation: list(cost.location), costByAsset: list(cost.asset).slice(0, 15),
+    costByCategory: list(cost.category), costByLocation: list(cost.location), costByAsset: list(cost.asset).slice(0, 15).map(function (r) { r.code = r.name; r.name = (assets[r.code] || {}).Name || r.code; return r; }),
     technicians: Object.keys(tech).map(function (k) { return { name: k, requests: tech[k].n, avgDays: Math.round(tech[k].days / tech[k].n * 10) / 10 }; }),
     nearValue: near };
 }

@@ -146,6 +146,9 @@
         return h('tr', null, cols.map(function (c) {
           var v = typeof c[1] === 'function' ? c[1](r) : r[c[1]];
           if (c[2] === 'num' && typeof v === 'number') v = money(v);
+          if ((c[0] === 'Code' || c[0] === 'Asset') && r.code && /^[A-Z]+X?-\d{6}$/i.test(String(r.code)) && v) {
+            return h('td', null, h('a', { class: 'assetlink', href: '#/asset/' + encodeURIComponent(r.code), text: v }));
+          }
           return h('td', { class: c[2] === 'num' ? 'r' : '', text: v === null || v === undefined ? '' : v });
         }));
       })))));
@@ -318,10 +321,75 @@
     });
   }
 
+  /** The full file of one asset, opened by clicking its code or name in any table. */
+  function assetFile(code) {
+    loading();
+    api('dashAsset', { code: code }).then(function (d) {
+      var i = d.info, f = d.finance;
+      function kv(rows) {
+        return h('div', { class: 'factgrid' }, rows.filter(function (r) { return r[1] !== '' && r[1] !== null && r[1] !== undefined; }).map(function (r) {
+          return h('div', { class: 'fact' }, h('span', { text: r[0] }), h('b', { text: String(r[1]) }));
+        }));
+      }
+      function section(title, body) { return h('section', { class: 'tablebox' }, h('div', { class: 'tablehead' }, h('h3', { text: title })), h('div', { class: 'pad' }, body)); }
+      function m(v) { return v === null || v === undefined ? '' : money(v); }
+      var back = h('button', { class: 'ghost', onclick: function () {
+        if (history.length > 1) history.back(); else location.hash = '#/overview';
+      }, text: 'Back' });
+      var parts = [
+        h('div', { class: 'filehead' }, back, h('h2', { text: i.code + ' · ' + i.name }), h('span', { class: 'pill', text: i.status }),
+          h('a', { class: 'ghost linkbtn', href: './#/scan/' + encodeURIComponent(i.code), text: 'Open in the assets app' }),
+          h('button', { class: 'ghost', onclick: function () { exportFile(d); }, text: 'Export' })),
+        h('div', { class: 'kpis four' },
+          stat('Cost', money(f.cost), f.purchaseDate ? 'Bought ' + f.purchaseDate : ''),
+          stat('Accumulated depreciation', money(f.accumulated), 'To the end of ' + f.asOf),
+          stat('Book value', f.bookValue === null ? '-' : money(f.bookValue), f.monthly ? 'Depreciation ' + money(f.monthly) + ' a month' : ''),
+          stat('Repairs paid', money(d.repairCost), d.repairShare === null ? '' : d.repairShare + '% of book value')),
+        section('Asset data', kv([['Category', i.category], ['Type', i.type], ['Location', i.location], ['Department', i.department], ['Brand', i.brand], ['Make', i.make],
+          ['Model', i.model], ['Serial number', i.serialNo], ['Condition', i.condition], ['Notes', i.notes], ['Photos', i.photos],
+          ['Registered', i.registeredAt ? i.registeredAt + ' by ' + i.registeredBy : ''], ['Last counted', i.lastCountAt ? i.lastCountAt + ' by ' + i.lastCountBy : 'Never'],
+          ['Warranty ends', i.warrantyEnd], ['Warranty by', i.warrantyProvider], ['Missing since', i.missingSince]])),
+        section('Value and depreciation', f.reason && !f.cost ? h('div', { class: 'note', text: f.reason + '. Values are not entered yet.' }) : kv([
+          ['Purchase date', f.purchaseDate], ['Supplier', f.supplier], ['Invoice number', f.invoiceNo],
+          ['Cost', m(f.cost)], ['Accumulated at 31 Dec 2026', m(f.openingAccum)], ['Useful life (months)', f.lifeMonths], ['Remaining at 1 Jan 2027 (months)', f.remainingMonths],
+          ['Monthly depreciation', m(f.monthly)], ['Schedule starts', f.scheduleStart], ['Months left on the schedule', f.monthsLeft],
+          ['Accumulated now (' + f.asOf + ')', m(f.accumulated)], ['Book value now', f.bookValue === null ? '' : m(f.bookValue)],
+          ['Cost centres (exception)', f.costCentres.join(', ')], ['Matched', f.matchedAt ? f.matchedAt + ' by ' + f.matchedBy : '']]))
+      ];
+      if (f.oldLines.length) parts.push(table('Old register lines', 'old-lines-' + i.code, [['Line', 'id'], ['Name', 'name'], ['Cost', 'cost', 'num'], ['Accumulated Dec 2026', 'accum', 'num']], f.oldLines));
+      parts.push(table('Places and transfers', 'places-' + i.code, [['Date', function (r) { return String(r.at).slice(0, 16); }], ['What', 'kind'], ['From', 'from'], ['To', 'to'], ['Status', 'status'],
+        ['By', 'by'], ['Received', function (r) { return r.receivedAt ? String(r.receivedAt).slice(0, 16) + ' by ' + r.receivedBy : ''; }], ['Reason', 'reason']], d.places, 'Never moved.'));
+      parts.push(table('Maintenance (' + d.repairs.length + ')', 'maintenance-' + i.code, [['Request', 'id'], ['Date', function (r) { return String(r.requestedAt).slice(0, 10); }], ['Type', 'type'], ['Priority', 'priority'],
+        ['Status', 'status'], ['Problem', 'description'], ['Technician', 'technician'], ['Work done', 'workNotes'], ['Outcome', 'outcome'], ['Closed', function (r) { return String(r.closedAt).slice(0, 10); }],
+        ['Supplier', 'supplier'], ['Invoice', 'invoiceNo'], ['Cost', 'cost', 'num']], d.repairs, 'No maintenance yet.'));
+      parts.push(table('Stock counts', 'counts-' + i.code, [['Count', 'id'], ['Date', function (r) { return String(r.at).slice(0, 10); }], ['Location', 'location'], ['Result', 'result'], ['By', 'by']], d.counts, 'Not in any finished count yet.'));
+      if (d.disposals.length) parts.push(table('Disposal', 'disposal-' + i.code, [['Request', 'id'], ['Reason', 'reason'], ['Status', 'status'], ['Requested', function (r) { return String(r.requestedAt).slice(0, 10); }],
+        ['Date', 'date'], ['Proceeds', 'proceeds', 'num'], ['Book value', 'nbv', 'num'], ['Gain or loss', 'gainLoss', 'num'], ['Decided by', 'decidedBy'], ['Note', 'note']], d.disposals));
+      parts.push(table('Every change', 'changes-' + i.code, [['Date', function (r) { return String(r.at).slice(0, 16); }], ['By', 'by'], ['What', 'action'], ['Field', 'field'], ['From', 'from'], ['To', 'to']], d.changes, 'No change recorded.'));
+      frame('', parts);
+    }).catch(fail);
+  }
+  function exportFile(d) {
+    var i = d.info, f = d.finance, out = [];
+    function add(a, b) { out.push([a, b === null || b === undefined ? '' : b]); }
+    ['code', 'name', 'status', 'category', 'type', 'location', 'department', 'brand', 'make', 'model', 'serialNo', 'condition', 'notes', 'registeredAt', 'lastCountAt', 'warrantyEnd'].forEach(function (k) { add(k, i[k]); });
+    ['purchaseDate', 'cost', 'openingAccum', 'lifeMonths', 'remainingMonths', 'monthly', 'accumulated', 'bookValue', 'supplier', 'invoiceNo'].forEach(function (k) { add(k, f[k]); });
+    out.push([]); out.push(['Places and transfers']);
+    d.places.forEach(function (r) { out.push([r.at, r.kind, r.from, r.to, r.status, r.by]); });
+    out.push([]); out.push(['Maintenance']);
+    d.repairs.forEach(function (r) { out.push([r.id, r.requestedAt, r.type, r.status, r.description, r.workNotes, r.cost]); });
+    out.push([]); out.push(['Stock counts']);
+    d.counts.forEach(function (r) { out.push([r.id, r.at, r.location, r.result]); });
+    out.push([]); out.push(['Every change']);
+    d.changes.forEach(function (r) { out.push([r.at, r.by, r.action, r.field, r.from, r.to]); });
+    download('asset-file-' + i.code + '.csv', ['Item', 'Value'], out);
+  }
+
   var ROUTES = { overview: overview, depreciation: depreciation, locations: locations, maintenance: maintenance, count: count, transfers: transfers, quality: quality };
   function route() {
     if (!state.token) return renderLogin();
     var name = (location.hash || '#/overview').replace('#/', '');
+    if (name.indexOf('asset/') === 0) return assetFile(decodeURIComponent(name.slice(6)));
     (ROUTES[name] || overview)();
   }
   window.addEventListener('hashchange', function () { if (state.token) route(); });

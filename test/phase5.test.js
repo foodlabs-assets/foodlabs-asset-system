@@ -107,9 +107,25 @@ test('Stock count, Transfers and Data quality answer', () => {
   assert(q.noAccounts.length >= 1);
 });
 
+test('Asset file: data, value, places, repairs, counts and changes', () => {
+  ok(acc('updateAsset', { code: 'FL-000002', asset: { LocationId: L1 } }));
+  const d = ok(admin('dashAsset', { code: 'FL-000002' }));
+  assert.strictEqual(d.info.code, 'FL-000002');
+  assert.strictEqual(d.info.location.indexOf('Salwa') !== -1, true, 'current location');
+  assert.strictEqual(d.finance.cost, 500);
+  assert.strictEqual(d.finance.bookValue, d.finance.cost - d.finance.accumulated);
+  assert(d.finance.monthly > 0);
+  assert(d.places.some((p) => p.kind === 'Corrected location' && p.to.indexOf('Salwa') !== -1 && p.from.indexOf('Head Office') !== -1), 'location correction listed with names');
+  assert(Array.isArray(d.repairs) && Array.isArray(d.counts) && Array.isArray(d.disposals));
+  assert(d.changes.length >= 1 && d.changes.some((c) => c.field === 'LocationId'));
+  assert.strictEqual(admin('dashAsset', { code: 'FL-000999' }).error.code, 'NOT_FOUND');
+  assert.strictEqual(admin('dashAsset', { code: 'nope' }).error.code, 'INVALID');
+  assert.strictEqual(ok(admin('dashMaintenance')).costByAsset.every((r) => r.code), true);
+});
+
 test('Every dashboard action refuses people without access', () => {
-  ['dashOverview', 'dashDepr', 'dashLocation', 'dashMaintenance', 'dashCount', 'dashTransfers', 'dashQuality'].forEach((a) => {
-    const r = mgt(a);
+  ['dashAsset', 'dashOverview', 'dashDepr', 'dashLocation', 'dashMaintenance', 'dashCount', 'dashTransfers', 'dashQuality'].forEach((a) => {
+    const r = mgt(a, { code: 'FL-000001' });
     assert.strictEqual(r.ok, false, a);
     assert.strictEqual(r.error.code, 'FORBIDDEN', a);
   });

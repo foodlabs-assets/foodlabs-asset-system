@@ -82,6 +82,19 @@ try:
         d.select_option('select[aria-label=Location]', index=1)
         d.wait_for_selector('.dt')
         assert d.locator('.dt tbody tr').count() >= 1
+        # open the full file of an asset from the table, then go back
+        d.click('.dt a.assetlink >> nth=0')
+        d.wait_for_selector('.filehead h2')
+        d.wait_for_selector('.factgrid')
+        assert d.locator('text=Value and depreciation').count() == 1
+        assert d.locator('text=Maintenance (').count() == 1
+        assert d.locator('text=Every change').count() == 1
+        d.screenshot(path=f'{SHOTS}/p5-10-asset-file.png', full_page=True)
+        with d.expect_download() as dl2:
+            d.click('.filehead button:has-text("Export")')
+        assert 'asset-file-' in dl2.value.suggested_filename
+        d.click('.filehead button:has-text("Back")')
+        d.wait_for_selector('h2:has-text("Locations")')
 
         m = page_for('osama', {'width': 390, 'height': 844}, 'dashboard.html')
         m.click('#fake-google')
