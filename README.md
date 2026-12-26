@@ -69,7 +69,7 @@ Transfer the sheet (with its bound script) to the new owner, redeploy the web ap
 3. Operations: scan and search, maintenance, transfers, fast stock count, notifications. In-app part done; e-mail and scheduled jobs next.
 4. Accounting: depreciation, Xero journals, disposals. Done.
 5. Dashboard.
-6. Field use (0.5.1 to 0.5.3): speed, label printer, assets without a label, suggested matches, makes, simpler registration. Done.
+6. Field use (0.5.1 to 0.5.9): speed, label printer, assets without a label, suggested matches, makes, simpler registration, keep-warm trigger, kill switch, Edit asset. Done.
 
 ## Dashboard (phase 5)
 
@@ -83,7 +83,7 @@ Fixed in this review: cutover date and salvage value cannot change once a month 
 
 Left as is, on purpose: the web app is open to Anyone at the Google level, because access is enforced in code; the sign-in token is kept in sessionStorage for the browser session; no Content-Security-Policy (GitHub Pages cannot send headers and a meta tag is fragile); invalid tokens cost a lookup each, so a flood could use up the daily URL-fetch quota. Account-level: switch on two-step verification for the foodlabs-assets GitHub account and for the Google account that owns the Apps Script project.
 
-## Field use (0.5.1 to 0.5.3)
+## Field use (0.5.1 to 0.5.9)
 
 - Speed: a table is read once per request and cached for 6 hours; sign-in skips a duplicate call.
 - Printing: Zebra ZD421t, 50 x 25 mm labels, straight from the app. A handheld scanner acts as a keyboard, so the PC keyboard must be on English.
@@ -92,4 +92,8 @@ Left as is, on purpose: the web app is open to Anyone at the Google level, becau
 - Makes: 33 makes from the old register are seeded once as Approved (`SEED_MAKES`, `seedMakes_`). Admin and Accounting add a make from the registration form (`addMake`); others pick from the list.
 - Every drop-down with more than 7 choices is searchable (names that start with the text first, then names that contain it).
 - Registration shows all fields at once. At least 1 photo (up to 4) is required, in the app and in `registerAsset_`.
+- Keep-warm (0.5.4): `keepWarm` reads all tables on a time trigger (`installWarmTrigger` / `removeWarmTrigger`, run once from the editor). The app also sends an early no-cors GET on the sign-in page and when the tab becomes visible after more than 4 minutes. A bare ping still costs 1.4 to 2 s on Apps Script.
+- Kill switch (0.5.5): run `createKillKey` once in the editor; only the SHA-256 hash is stored (`KILL_HASH`) and the key is shown once in the Execution log. `app/kill.html` (unlinked, noindex) posts `kill {key, phrase: DESTROY EVERYTHING}`; no Google sign-in is needed. Five wrong tries lock it for 1 hour. It removes triggers, deletes the photo folder and the spreadsheet (`Drive.Files.remove` when the Drive API advanced service is on, otherwise trash), clears and deletes the sheets and properties, and every later request returns `GONE`. It does not delete the GitHub repository or the Apps Script project. Never send a `kill` request to production for testing.
+- Edit asset (0.5.6 to 0.5.9, `updateAsset_`, Admin and Accounting): name, category, type, brand, make, model, serial number, condition, notes, location, department, and added photos (6 in all; no photo delete). Money, dates and status stay in Matching. The category cannot change once a month is approved for an asset with a cost. Each change is audited.
+- Old asset before matching (0.5.8): in Add without label choose "Old asset: link it to the old register later". `createNoLabel_` with `Pending` creates an FLX- asset, status Under review, no money, 1 to 6 photos. Matching gives it the line's values and sets it Active. Under review assets are only counted on the dashboard.
 - Tests: `python3 test/ui_phase6.py`, `ui_phase7.py`, `ui_phase8.py`.
