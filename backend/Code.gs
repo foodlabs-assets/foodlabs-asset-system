@@ -797,6 +797,7 @@ function handle_(req) {
     case 'dashTransfers': return dashTransfers_(user);
     case 'dashQuality': return dashQuality_(user);
     case 'dashAsset': return dashAsset_(user, p);
+    case 'dashPhoto': return dashPhoto_(user, p);
     default: throw appError_('BAD_REQUEST', 'Unknown action.');
   }
 }
@@ -3559,7 +3560,7 @@ function dashAsset_(user, q) {
     code: a.AssetCode, name: a.Name, status: a.Status, category: cat.Name || '', kind: cat.AssetKind || '', type: types[a.TypeId] || '',
     location: dashLocName_(lk, a.LocationId), department: lk.deps[a.DepartmentId] || '', brand: lk.brands[a.BrandId] || '',
     make: makes[a.MakeId] || '', model: a.Model || '', serialNo: a.SerialNo || '', condition: a.Condition || '', notes: a.Notes || '',
-    photos: splitIds_(a.Photos).length, registeredAt: a.RegisteredAt || '', registeredBy: userName_(a.RegisteredBy),
+    photos: splitIds_(a.Photos).length, photoIds: splitIds_(a.Photos), registeredAt: a.RegisteredAt || '', registeredBy: userName_(a.RegisteredBy),
     lastCountAt: a.LastCountAt || '', lastCountBy: a.LastCountBy ? userName_(a.LastCountBy) : '',
     warrantyEnd: a.WarrantyEnd || '', warrantyProvider: a.WarrantyProvider || '', missingSince: a.MissingSince || ''
   };
@@ -3600,7 +3601,7 @@ function dashAsset_(user, q) {
     .map(function (m) {
       return { id: m.RequestId, type: m.Type, priority: m.Priority, status: m.Status, requestedAt: m.RequestedAt || '', requestedBy: userName_(m.RequestedBy),
         description: m.Description || '', technician: m.Technician ? userName_(m.Technician) : '', workNotes: m.WorkNotes || '', outcome: m.Outcome || '',
-        closedAt: m.ClosedAt || '', supplier: m.Supplier || '', invoiceNo: m.InvoiceNo || '', cost: Number(m.Cost) || 0, location: dashLocName_(lk, m.LocationId) };
+        closedAt: m.ClosedAt || '', photoIds: splitIds_(m.Photos), supplier: m.Supplier || '', invoiceNo: m.InvoiceNo || '', cost: Number(m.Cost) || 0, location: dashLocName_(lk, m.LocationId) };
     });
   var repairCost = round3_(repairs.reduce(function (t, r) { return t + (r.status === 'Closed' ? r.cost : 0); }, 0));
   var counts = [];
@@ -3621,6 +3622,20 @@ function dashAsset_(user, q) {
   });
   return { asOf: per.p, intangible: intangible, info: info, finance: finance, places: places, repairs: repairs, repairCost: repairCost,
     repairShare: value && value > 0 ? Math.round(repairCost / value * 100) : null, counts: counts, disposals: disposals, changes: changes };
+}
+
+/** One photo of an asset (or of one of its maintenance requests) for the dashboard file page. */
+function dashPhoto_(user, q) {
+  requireDashboard_(user);
+  var code = String(q && q.code || '').toUpperCase(), fileId = String(q && q.fileId || '');
+  var asset = findBy_(readTable_('Assets'), 'AssetCode', code);
+  if (!asset) throw appError_('NOT_FOUND', 'Asset not found.');
+  var ok = splitIds_(asset.Photos).indexOf(fileId) !== -1 || readTable_('Maintenance').some(function (m) {
+    return m.AssetCode === asset.AssetCode && splitIds_(m.Photos).indexOf(fileId) !== -1;
+  });
+  if (!ok) throw appError_('NOT_FOUND', 'Photo not found.');
+  var blob = DriveApp.getFileById(fileId).getBlob();
+  return { dataUrl: 'data:' + blob.getContentType() + ';base64,' + Utilities.base64Encode(blob.getBytes()) };
 }
 
 /** Maintenance: open requests and their age, cost by category, location and asset, repair time per technician, repairs against value. */

@@ -321,6 +321,29 @@
     });
   }
 
+  /** Photos of an asset. Asset photos load by themselves; maintenance photos load when clicked. Click a photo to see it large. */
+  function photoStrip(code, ids, auto) {
+    var box = h('div', { class: 'photostrip' });
+    ids.forEach(function (id) {
+      var slot = h('div', { class: 'photoslot' });
+      function load() {
+        clear(slot); slot.appendChild(h('div', { class: 'note', text: 'Loading…' }));
+        api('dashPhoto', { code: code, fileId: id }).then(function (d) {
+          clear(slot);
+          var img = h('img', { src: d.dataUrl, alt: code, onclick: function () { big(d.dataUrl); } });
+          slot.appendChild(img);
+        }).catch(function (e) { clear(slot); slot.appendChild(h('button', { class: 'ghost', onclick: load, text: 'Retry: ' + e.message })); });
+      }
+      if (auto) load(); else slot.appendChild(h('button', { class: 'ghost', onclick: load, text: 'Show photo' }));
+      box.appendChild(slot);
+    });
+    return box;
+  }
+  function big(src) {
+    var ov = h('div', { class: 'lightbox', onclick: function () { document.body.removeChild(ov); } }, h('img', { src: src, alt: '' }));
+    document.body.appendChild(ov);
+  }
+
   /** The full file of one asset, opened by clicking its code or name in any table. */
   function assetFile(code) {
     loading();
@@ -349,6 +372,7 @@
           ['Model', i.model], ['Serial number', i.serialNo], ['Condition', i.condition], ['Notes', i.notes], ['Photos', i.photos],
           ['Registered', i.registeredAt ? i.registeredAt + ' by ' + i.registeredBy : ''], ['Last counted', i.lastCountAt ? i.lastCountAt + ' by ' + i.lastCountBy : 'Never'],
           ['Warranty ends', i.warrantyEnd], ['Warranty by', i.warrantyProvider], ['Missing since', i.missingSince]])),
+        i.photoIds.length ? section('Photos', photoStrip(i.code, i.photoIds, true)) : null,
         section('Value and depreciation', f.reason && !f.cost ? h('div', { class: 'note', text: f.reason + '. Values are not entered yet.' }) : kv([
           ['Purchase date', f.purchaseDate], ['Supplier', f.supplier], ['Invoice number', f.invoiceNo],
           ['Cost', m(f.cost)], ['Accumulated at 31 Dec 2026', m(f.openingAccum)], ['Useful life (months)', f.lifeMonths], ['Remaining at 1 Jan 2027 (months)', f.remainingMonths],
@@ -362,6 +386,10 @@
       parts.push(table('Maintenance (' + d.repairs.length + ')', 'maintenance-' + i.code, [['Request', 'id'], ['Date', function (r) { return String(r.requestedAt).slice(0, 10); }], ['Type', 'type'], ['Priority', 'priority'],
         ['Status', 'status'], ['Problem', 'description'], ['Technician', 'technician'], ['Work done', 'workNotes'], ['Outcome', 'outcome'], ['Closed', function (r) { return String(r.closedAt).slice(0, 10); }],
         ['Supplier', 'supplier'], ['Invoice', 'invoiceNo'], ['Cost', 'cost', 'num']], d.repairs, 'No maintenance yet.'));
+      var rp = d.repairs.filter(function (r) { return r.photoIds.length; });
+      if (rp.length) parts.push(section('Maintenance photos', h('div', null, rp.map(function (r) {
+        return h('div', { class: 'photogroup' }, h('div', { class: 'note', text: r.id + ' · ' + String(r.requestedAt).slice(0, 10) + ' · ' + r.type }), photoStrip(i.code, r.photoIds, false));
+      }))));
       parts.push(table('Stock counts', 'counts-' + i.code, [['Count', 'id'], ['Date', function (r) { return String(r.at).slice(0, 10); }], ['Location', 'location'], ['Result', 'result'], ['By', 'by']], d.counts, 'Not in any finished count yet.'));
       if (d.disposals.length) parts.push(table('Disposal', 'disposal-' + i.code, [['Request', 'id'], ['Reason', 'reason'], ['Status', 'status'], ['Requested', function (r) { return String(r.requestedAt).slice(0, 10); }],
         ['Date', 'date'], ['Proceeds', 'proceeds', 'num'], ['Book value', 'nbv', 'num'], ['Gain or loss', 'gainLoss', 'num'], ['Decided by', 'decidedBy'], ['Note', 'note']], d.disposals));

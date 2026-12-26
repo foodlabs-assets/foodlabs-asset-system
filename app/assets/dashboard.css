@@ -71,3 +71,10 @@
 .fact { display: block; }
 .fact span { display: block; font-size: 12px; color: #5b6b66; margin-bottom: 2px; }
 .fact b { display: block; font-weight: 600; word-break: break-word; }
+
+.photostrip { display: flex; flex-wrap: wrap; gap: 10px; }
+.photoslot { min-width: 120px; min-height: 90px; display: flex; align-items: center; justify-content: center; }
+.photoslot img { height: 160px; max-width: 100%; border-radius: 8px; border: 1px solid #dfe7e4; cursor: zoom-in; object-fit: cover; }
+.photogroup { margin-bottom: 12px; }
+.lightbox { position: fixed; inset: 0; background: rgba(0,0,0,.82); display: flex; align-items: center; justify-content: center; z-index: 50; cursor: zoom-out; }
+.lightbox img { max-width: 94vw; max-height: 94vh; border-radius: 8px; }

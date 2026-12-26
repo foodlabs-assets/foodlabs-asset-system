@@ -86,6 +86,12 @@ try:
         d.click('.dt a.assetlink >> nth=0')
         d.wait_for_selector('.filehead h2')
         d.wait_for_selector('.factgrid')
+        d.wait_for_selector('.photoslot img', state='attached')
+        assert d.locator('.photoslot img').count() >= 1, 'asset photo shows on the file'
+        d.locator('.photoslot img').first.dispatch_event('click')  # the mock photo is not a real image, so it has no size
+        d.wait_for_selector('.lightbox img', state='attached')
+        d.click('.lightbox')
+        assert d.locator('.lightbox').count() == 0
         assert d.locator('text=Value and depreciation').count() == 1
         assert d.locator('text=Maintenance (').count() == 1
         assert d.locator('text=Every change').count() == 1

@@ -118,6 +118,11 @@ test('Asset file: data, value, places, repairs, counts and changes', () => {
   assert(d.places.some((p) => p.kind === 'Corrected location' && p.to.indexOf('Salwa') !== -1 && p.from.indexOf('Head Office') !== -1), 'location correction listed with names');
   assert(Array.isArray(d.repairs) && Array.isArray(d.counts) && Array.isArray(d.disposals));
   assert(d.changes.length >= 1 && d.changes.some((c) => c.field === 'LocationId'));
+  assert.strictEqual(d.info.photoIds.length, 1, 'photo ids are listed');
+  const ph = ok(admin('dashPhoto', { code: 'FL-000002', fileId: d.info.photoIds[0] }));
+  assert(ph.dataUrl.startsWith('data:image/'), 'photo comes back as an image');
+  assert.strictEqual(admin('dashPhoto', { code: 'FL-000002', fileId: 'not-mine' }).error.code, 'NOT_FOUND', 'only photos of this asset');
+  assert.strictEqual(mgt('dashPhoto', { code: 'FL-000002', fileId: d.info.photoIds[0] }).error.code, 'FORBIDDEN', 'dashboard access needed');
   assert.strictEqual(admin('dashAsset', { code: 'FL-000999' }).error.code, 'NOT_FOUND');
   assert.strictEqual(admin('dashAsset', { code: 'nope' }).error.code, 'INVALID');
   assert.strictEqual(ok(admin('dashMaintenance')).costByAsset.every((r) => r.code), true);
