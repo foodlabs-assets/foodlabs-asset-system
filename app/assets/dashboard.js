@@ -84,6 +84,7 @@
         google.accounts.id.initialize({
           client_id: CFG.clientId, auto_select: true, cancel_on_tap_outside: false, itp_support: true,
           callback: function (resp) {
+            try { google.accounts.id.cancel(); } catch (e) { /* ignore */ }
             state.token = resp.credential;
             try { sessionStorage.setItem(TOKEN_KEY, resp.credential); } catch (e) {}
             route();

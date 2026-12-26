@@ -128,6 +128,8 @@
     }, 100);
   }
   function onCredential(token) {
+    // The Google sign-in prompt is no longer needed; leaving it open can leave its own page elements behind.
+    try { if (window.google && google.accounts && google.accounts.id) google.accounts.id.cancel(); } catch (e) { /* ignore */ }
     storeToken(token);
     clear(root);
     root.appendChild(h('div', { class: 'boot' }, h('div', { class: 'spinner' })));
