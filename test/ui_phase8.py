@@ -101,12 +101,19 @@ try:
         pg.wait_for_selector('.modal input[value="Fridge"], [role=dialog] input[value="Fridge"], input[value="Fridge"]')
         nm = pg.locator('input[value="Fridge"]').first
         nm.fill('Walk-in fridge')
+        dlg = pg.locator('.dialog')
+        before_loc = call('osama', 'lookup', {'code': 'FL-000001'})['asset']['LocationId']
+        ls = dlg.locator('.field:has-text("Location") select').first
+        opts = ls.locator('option').evaluate_all('o => o.map(x => x.value).filter(Boolean)')
+        newloc = [o for o in opts if o != before_loc][0]
+        ls.select_option(newloc)
         pg.set_input_files('input[type=file]', files=[{'name': 'b.png', 'mimeType': 'image/png', 'buffer': png()}])
         pg.wait_for_selector('.thumb img')
         pg.click('button:text-is("Save")')
         pg.wait_for_selector('text=Walk-in fridge')
         assert len(call('osama', 'lookup', {'code': 'FL-000001'})['asset']['Photos']) == 2
         assert call('osama', 'lookup', {'code': 'FL-000001'})['asset']['Name'] == 'Walk-in fridge'
+        assert call('osama', 'lookup', {'code': 'FL-000001'})['asset']['LocationId'] == newloc, 'branch changed from Edit asset'
         browser.close()
     assert not errors, errors
     print('UI phase 8 passed')

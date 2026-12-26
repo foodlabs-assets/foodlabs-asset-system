@@ -507,7 +507,17 @@ test('edit asset: accounting corrects details, others cannot, everything is logg
   assert.strictEqual(upd.data.asset.Name, 'Rational combi');
   assert.strictEqual(upd.data.asset.Model, 'X1');
   assert.strictEqual(upd.data.asset.CategoryId, 'CAT-001', 'fields not sent stay as they were');
-  assert.strictEqual(upd.data.asset.LocationId, 'LOC-002', 'place is not changed here');
+  assert.strictEqual(upd.data.asset.LocationId, 'LOC-002', 'place stays when not sent');
+  const locs = env.sheets.Locations.data;
+  const otherLoc = 'LOC-001';
+  assert(otherLoc, 'a second location exists');
+  const mv = env.call('t-osama', 'updateAsset', { code: 'FL-000001', asset: { LocationId: otherLoc } });
+  assert(mv.ok, JSON.stringify(mv));
+  assert.strictEqual(mv.data.asset.LocationId, otherLoc, 'location corrected');
+  assert(env.sheets.AuditLog.data.some((r) => JSON.stringify(r).includes('LocationId') && JSON.stringify(r).includes(otherLoc)), 'location change is logged');
+  assert.strictEqual(env.call('t-osama', 'updateAsset', { code: 'FL-000001', asset: { LocationId: '' } }).error.code, 'INVALID', 'location is required');
+  assert.strictEqual(env.call('t-osama', 'updateAsset', { code: 'FL-000001', asset: { LocationId: 'LOC-999' } }).error.code, 'INVALID', 'unknown location refused');
+  env.call('t-osama', 'updateAsset', { code: 'FL-000001', asset: { LocationId: 'LOC-002' } });
   assert.strictEqual(upd.data.context.canEditAsset, true);
   assert(JSON.stringify(env.sheets.AuditLog.data).includes('Rational combi'), 'the change is in the audit log');
   const img2 = 'data:image/jpeg;base64,' + Buffer.from('morejpeg').toString('base64');

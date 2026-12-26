@@ -2048,6 +2048,11 @@
     }
     fillTypes(asset.TypeId);
     cat.addEventListener('change', function () { fillTypes(''); });
+    var loc = selectEl(L.Locations, asset.LocationId || '', { required: true });
+    var dept = selectEl(L.Departments, asset.DepartmentId || '', { required: true });
+    var locNote = h('div', { class: 'muted small', style: 'display:none', text: 'Depreciation months already approved stay as booked. The new place counts from the next month that is not approved yet.' });
+    function locChanged() { locNote.style.display = (loc.value !== (asset.LocationId || '') || dept.value !== (asset.DepartmentId || '')) && Number(asset.Cost) > 0 ? '' : 'none'; }
+    loc.addEventListener('change', locChanged); dept.addEventListener('change', locChanged);
     var brand = selectEl(L.Brands, asset.BrandId || '');
     var make = selectEl((L.Makes || []).filter(function (m) { return m.Status !== 'Rejected'; }), asset.MakeId || '', { placeholder: 'Choose a make…' });
     var model = h('input', { type: 'text', maxlength: '80', value: asset.Model || '' });
@@ -2077,22 +2082,26 @@
     var ov = modal('Edit ' + asset.AssetCode, h('div', { class: 'body' }, err,
       field('Name', name, true),
       h('div', { class: 'grid2' }, field('Category', cat, true), field('Type', type, true)),
+      h('div', { class: 'grid2' }, field('Location', loc, true), field('Department', dept, true)), locNote,
       h('div', { class: 'grid2' }, field('Brand', brand), field('Make', make)),
       h('div', { class: 'grid2' }, field('Model', model), field('Serial number', serial)),
       field('Condition', cond, true), field('Notes', notes),
       field('Add photos', room ? h('div', null, h('label', { class: 'btn filebtn' }, 'Take or add photos', photoInput), thumbs) : h('div', { class: 'muted', text: 'This asset already has 6 photos.' }), false,
         'It has ' + have + ' photo(s). Up to 6 in all.'),
-      h('div', { class: 'muted small', text: 'Place and department change with Move to another location. Cost and dates change in Matching. Every change is logged.' })), go);
+      h('div', { class: 'muted small', text: 'Use this to correct a wrong entry. For a real transfer between places, use Move to another location. Cost and dates change in Matching. Every change is logged.' })), go);
     go.addEventListener('click', function () {
       clear(err);
       var missing = [];
       if (!name.value.trim()) missing.push('Name');
       if (!cat.value) missing.push('Category');
       if (!type.value) missing.push('Type');
+      if (!loc.value) missing.push('Location');
+      if (!dept.value) missing.push('Department');
       if (missing.length) { err.appendChild(h('div', { class: 'error', text: 'Fill in: ' + missing.join(', ') + '.' })); return; }
       go.disabled = true;
       api('updateAsset', { code: asset.AssetCode, asset: { Name: name.value.trim(), CategoryId: cat.value, TypeId: type.value, BrandId: brand.value,
-        MakeId: make.value, Model: model.value, SerialNo: serial.value, Condition: cond.value, Notes: notes.value }, photos: newPhotos })
+        MakeId: make.value, Model: model.value, SerialNo: serial.value, Condition: cond.value, Notes: notes.value,
+        LocationId: loc.value, DepartmentId: dept.value }, photos: newPhotos })
         .then(function (d) { ov.close(); toast('Saved'); rerender(d.asset, d.context); })
         .catch(function (e) { err.appendChild(h('div', { class: 'error', text: e.message })); go.disabled = false; });
     });

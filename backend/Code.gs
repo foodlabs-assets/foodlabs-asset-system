@@ -10,7 +10,7 @@
  * runs on another origin and cannot send Google cookies.
  */
 
-var APP_VERSION = '0.5.8';
+var APP_VERSION = '0.5.9';
 var TZ = 'Asia/Kuwait';
 
 var ROLES = ['Admin', 'Accounting', 'Management', 'Manager', 'Technician', 'CountTeam'];
@@ -1180,7 +1180,7 @@ function updateAsset_(user, code, input, photos) {
     var a = findBy_(readTableFromSheet_('Assets'), 'AssetCode', parsed.code);
     if (!a) throw appError_('NOT_FOUND', 'Asset not found.');
     var rec = {};
-    ['Name', 'CategoryId', 'TypeId', 'BrandId', 'MakeId', 'Model', 'SerialNo', 'Condition', 'Notes'].forEach(function (k) {
+    ['Name', 'CategoryId', 'TypeId', 'BrandId', 'MakeId', 'Model', 'SerialNo', 'Condition', 'Notes', 'LocationId', 'DepartmentId'].forEach(function (k) {
       if (input[k] === undefined) { rec[k] = a[k] === undefined ? '' : a[k]; return; }
       var f = fieldOf_('Assets', k);
       rec[k] = coerce_(f, input[k]);
