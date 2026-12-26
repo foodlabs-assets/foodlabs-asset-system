@@ -10,7 +10,7 @@
  * runs on another origin and cannot send Google cookies.
  */
 
-var APP_VERSION = '0.6.0';
+var APP_VERSION = '0.6.1';
 var TZ = 'Asia/Kuwait';
 
 var ROLES = ['Admin', 'Accounting', 'Management', 'Manager', 'Technician', 'CountTeam'];
@@ -798,6 +798,7 @@ function handle_(req) {
     case 'dashQuality': return dashQuality_(user);
     case 'dashAsset': return dashAsset_(user, p);
     case 'dashPhoto': return dashPhoto_(user, p);
+    case 'dashList': return dashList_(user, p);
     default: throw appError_('BAD_REQUEST', 'Unknown action.');
   }
 }
@@ -3442,7 +3443,7 @@ function dashOverview_(user, q) {
   Object.keys(split).forEach(function (dim) {
     out[dim] = Object.keys(split[dim]).map(function (k) {
       var o = split[dim][k];
-      return { name: o.name, count: o.count, cost: round3_(o.cost), nbv: round3_(o.nbv) };
+      return { id: k === '-' ? '' : k, name: o.name, count: o.count, cost: round3_(o.cost), nbv: round3_(o.nbv) };
     }).sort(function (x, y) { return y.nbv - x.nbv; });
   });
   return { asOf: per.p, months: per.months, previous: per.prev,
@@ -3638,6 +3639,137 @@ function dashPhoto_(user, q) {
   return { dataUrl: 'data:' + blob.getContentType() + ';base64,' + Utilities.base64Encode(blob.getBytes()) };
 }
 
+/** Drill-down lists behind every number on the dashboard. Returns a title, the columns and the rows. */
+function dashList_(user, q) {
+  requireDashboard_(user);
+  q = q || {};
+  var kind = String(q.kind || 'assets');
+  var per = dashPeriod_(q.asOf), lines = linesIndex_(), lk = dashLookups_();
+  var open = monthStr_(monthIdx_(cutoverMonth_()) - 1), from = monthStr_(monthIdx_(open) + 1);
+  var all = readTable_('Assets');
+  var byCode = {}; all.forEach(function (a) { byCode[a.AssetCode] = a; });
+  var todayM = String(today_()).slice(0, 7);
+  var cutoff3 = monthStr_(monthIdx_(todayM) - 3), cutoff6 = monthStr_(monthIdx_(todayM) - 6);
+  function isTangible(a) { var c = lk.cats[a.CategoryId]; return !(c && c.AssetKind === 'Intangible'); }
+  function assetRow(a, p) {
+    var cost = Number(a.Cost) || 0;
+    return { code: a.AssetCode, name: a.Name, category: (lk.cats[a.CategoryId] || {}).Name || '', location: dashLocName_(lk, a.LocationId),
+      department: lk.deps[a.DepartmentId] || '', brand: lk.brands[a.BrandId] || '', status: a.Status, cost: cost,
+      nbv: a.Status === 'Under review' ? 0 : round3_(nbvAt_(a, p || per.p, lines)), lastCount: String(a.LastCountAt || '').slice(0, 10), missingSince: String(a.MissingSince || '').slice(0, 10),
+      purchaseDate: a.PurchaseDate || '' };
+  }
+  var ASSET_COLS = [['Code', 'code'], ['Asset', 'name'], ['Category', 'category'], ['Location', 'location'], ['Status', 'status'], ['Cost', 'cost', 'num'], ['Book value', 'nbv', 'num']];
+  var rows = [], cols = ASSET_COLS, title = 'Assets', sub = '';
+  function filt(a) {
+    if (q.locationId && a.LocationId !== q.locationId) return false;
+    if (q.categoryId && a.CategoryId !== q.categoryId) return false;
+    if (q.brandId && a.BrandId !== q.brandId) return false;
+    if (q.departmentId && a.DepartmentId !== q.departmentId) return false;
+    return true;
+  }
+  function scope() {
+    var parts = [];
+    if (q.locationId) parts.push(dashLocName_(lk, q.locationId));
+    if (q.categoryId) parts.push((lk.cats[q.categoryId] || {}).Name || q.categoryId);
+    if (q.brandId) parts.push(lk.brands[q.brandId] || q.brandId);
+    if (q.departmentId) parts.push(lk.deps[q.departmentId] || q.departmentId);
+    return parts.join(' · ');
+  }
+  if (kind === 'assets') {
+    title = 'Assets in use' + (scope() ? ': ' + scope() : '');
+    sub = 'Tangible assets, book value at the end of ' + per.p;
+    all.forEach(function (a) {
+      if (a.Status === 'Under review' || !isTangible(a) || !inBooksAt_(a, per.p)) return;
+      if (q.noBrand && a.BrandId) return;
+      if (q.noDepartment && a.DepartmentId) return;
+      if (q.noCategory && a.CategoryId) return;
+      if (q.noLocation && a.LocationId) return;
+      if (!filt(a)) return;
+      var r = assetRow(a); r.lastCount = r.lastCount || 'Never'; rows.push(r);
+    });
+    cols = ASSET_COLS.concat([['Last counted', 'lastCount']]);
+  } else if (kind === 'underReview') {
+    title = 'Assets under review'; sub = 'Registered but not yet matched to the old register, so they are not in the numbers.';
+    all.forEach(function (a) { if (a.Status === 'Under review' && filt(a)) rows.push(assetRow(a)); });
+    cols = [['Code', 'code'], ['Asset', 'name'], ['Category', 'category'], ['Location', 'location']];
+  } else if (kind === 'missing') {
+    title = 'Missing now' + (scope() ? ': ' + scope() : '');
+    all.forEach(function (a) { if (a.Status === 'Missing' && isTangible(a) && filt(a)) rows.push(assetRow(a)); });
+    cols = [['Code', 'code'], ['Asset', 'name'], ['Category', 'category'], ['Location', 'location'], ['Missing since', 'missingSince'], ['Cost', 'cost', 'num']];
+  } else if (kind === 'stale6' || kind === 'counted3') {
+    title = kind === 'stale6' ? 'Not scanned for 6+ months' : 'Counted in the last 3 months';
+    if (scope()) title += ': ' + scope();
+    all.forEach(function (a) {
+      if (a.Status === 'Disposed' || a.Status === 'Under review' || !isTangible(a) || !filt(a)) return;
+      var last = String(a.LastCountAt || '').slice(0, 7);
+      if (kind === 'stale6' ? (!last || last < cutoff6) : (last && last >= cutoff3)) { var r = assetRow(a); r.lastCount = r.lastCount || 'Never'; rows.push(r); }
+    });
+    cols = [['Code', 'code'], ['Asset', 'name'], ['Category', 'category'], ['Location', 'location'], ['Status', 'status'], ['Last counted', 'lastCount']];
+  } else if (kind === 'opening' || kind === 'closing' || kind === 'additions' || kind === 'disposals') {
+    var labels = { opening: 'Opening balance', closing: 'Closing balance at ' + per.p, additions: 'Additions to ' + per.p, disposals: 'Disposals to ' + per.p };
+    title = labels[kind]; sub = 'Tangible and intangible together, as on the Depreciation page.';
+    all.forEach(function (a) {
+      if (a.Status === 'Under review') return;
+      var bought = String(a.PurchaseDate || '').slice(0, 7), r;
+      if (kind === 'opening' && inBooksAt_(a, open)) { r = assetRow(a, open); }
+      else if (kind === 'closing' && inBooksAt_(a, per.p)) { r = assetRow(a, per.p); }
+      else if (kind === 'additions' && bought > open && bought <= per.p) { r = assetRow(a, per.p); }
+      else if (kind === 'disposals' && a.Status === 'Disposed') {
+        var d = String(a.DisposedAt || '').slice(0, 7);
+        if (d > open && d <= per.p) { r = assetRow(a, per.p); r.nbv = round3_(nbvAt_(a, monthStr_(monthIdx_(d) - 1), lines)); }
+      }
+      if (r) rows.push(r);
+    });
+    cols = [['Code', 'code'], ['Asset', 'name'], ['Category', 'category'], ['Location', 'location'], ['Purchase date', 'purchaseDate'], ['Cost', 'cost', 'num'], ['Book value', 'nbv', 'num']];
+  } else if (kind === 'deprMonth' || kind === 'deprTotal') {
+    var m = String(q.month || ''), acct = q.account ? String(q.account) : '';
+    title = kind === 'deprMonth' ? 'Depreciation of ' + m + (acct ? ' (' + acct + ')' : '') : 'Depreciation from ' + from + ' to ' + per.p;
+    var perAsset = {};
+    readTable_('DeprLines').forEach(function (l) {
+      var pm = String(l.Period);
+      if (kind === 'deprMonth' ? pm !== m : (pm < from || pm > per.p)) return;
+      if (acct && String(l.ExpenseAccount || 'No account') !== acct) return;
+      perAsset[l.AssetCode] = (perAsset[l.AssetCode] || 0) + (Number(l.Amount) || 0);
+    });
+    Object.keys(perAsset).forEach(function (code) {
+      var a = byCode[code]; if (!a) return;
+      var r = assetRow(a); r.amount = round3_(perAsset[code]); rows.push(r);
+    });
+    rows.sort(function (x, y) { return y.amount - x.amount; });
+    cols = [['Code', 'code'], ['Asset', 'name'], ['Category', 'category'], ['Location', 'location'], ['Depreciation', 'amount', 'num'], ['Book value', 'nbv', 'num']];
+  } else if (kind === 'repairs') {
+    var mode = String(q.mode || 'open');
+    var year = String(today_()).slice(0, 4);
+    title = { open: 'Open requests', older: 'Open for more than 7 days', year: 'Repairs paid in ' + year, tech: 'Requests of ' + (q.technician || 'no technician set') }[mode] || 'Maintenance';
+    if (scope()) title += ': ' + scope();
+    readTable_('Maintenance').forEach(function (r) {
+      var a = byCode[r.AssetCode] || {};
+      var isOpen = r.Status === 'Open' || r.Status === 'In progress' || r.Status === 'Work done';
+      var days = Math.floor(dayDiff_(r.RequestedAt, today_() + ' 00:00:00') || 0);
+      if (mode === 'open' && !isOpen) return;
+      if (mode === 'older' && !(isOpen && days > 7)) return;
+      if (mode === 'year' && !(r.Status === 'Closed' && String(r.ClosedAt || '').slice(0, 4) === year)) return;
+      if (mode === 'tech') {
+        if (!(r.WorkDoneAt && r.RequestedAt)) return;
+        if ((r.Technician || '') !== String(q.technician || '')) return;
+      }
+      if (q.locationId && r.LocationId !== q.locationId) return;
+      if (q.categoryId && a.CategoryId !== q.categoryId) return;
+      rows.push({ id: r.RequestId, code: r.AssetCode, name: a.Name || '', location: dashLocName_(lk, r.LocationId), type: r.Type, status: r.Status,
+        requestedAt: String(r.RequestedAt || '').slice(0, 10), days: isOpen ? days : '', technician: r.Technician ? userName_(r.Technician) : '',
+        closedAt: String(r.ClosedAt || '').slice(0, 10), cost: Number(r.Cost) || 0 });
+    });
+    rows.sort(function (x, y) { return String(y.requestedAt) < String(x.requestedAt) ? -1 : 1; });
+    cols = [['Request', 'id'], ['Asset', 'name'], ['Location', 'location'], ['Type', 'type'], ['Status', 'status'], ['Requested', 'requestedAt'],
+      ['Days open', 'days'], ['Technician', 'technician'], ['Closed', 'closedAt'], ['Cost', 'cost', 'num']];
+  } else {
+    throw appError_('INVALID', 'Unknown list.');
+  }
+  var totals = { count: rows.length };
+  ['cost', 'nbv', 'amount'].forEach(function (k) { if (cols.some(function (c) { return c[1] === k; })) totals[k] = round3_(rows.reduce(function (t, r) { return t + (Number(r[k]) || 0); }, 0)); });
+  return { title: title, subtitle: sub, asOf: per.p, columns: cols, rows: rows, totals: totals };
+}
+
 /** Maintenance: open requests and their age, cost by category, location and asset, repair time per technician, repairs against value. */
 function dashMaintenance_(user, q) {
   requireDashboard_(user);
@@ -3645,7 +3777,7 @@ function dashMaintenance_(user, q) {
   var lk = dashLookups_(), lines = linesIndex_(), per = dashPeriod_(q.asOf);
   var year = String(today_()).slice(0, 4);
   var assets = {}; readTable_('Assets').forEach(function (a) { assets[a.AssetCode] = a; });
-  var open = [], cost = { category: {}, location: {}, asset: {} }, tech = {}, total = 0;
+  var open = [], cost = { category: {}, location: {}, asset: {} }, ids = { category: {}, location: {} }, tech = {}, total = 0;
   readTable_('Maintenance').forEach(function (m) {
     var a = assets[m.AssetCode] || {};
     if (m.Status === 'Open' || m.Status === 'In progress' || m.Status === 'Work done') {
@@ -3661,9 +3793,10 @@ function dashMaintenance_(user, q) {
       var cn = (lk.cats[a.CategoryId] || {}).Name || 'No category', ln = dashLocName_(lk, m.LocationId);
       cost.category[cn] = (cost.category[cn] || 0) + c; cost.location[ln] = (cost.location[ln] || 0) + c;
       cost.asset[m.AssetCode] = (cost.asset[m.AssetCode] || 0) + c;
+      ids.category[cn] = a.CategoryId || ''; ids.location[ln] = m.LocationId || '';
     }
   });
-  function list(o) { return Object.keys(o).map(function (k) { return { name: k, cost: round3_(o[k]) }; }).sort(function (x, y) { return y.cost - x.cost; }); }
+  function list(o, idMap) { return Object.keys(o).map(function (k) { return { id: idMap ? idMap[k] : undefined, name: k, cost: round3_(o[k]) }; }).sort(function (x, y) { return y.cost - x.cost; }); }
   var near = [];
   Object.keys(cost.asset).forEach(function (code) {
     var a = assets[code]; if (!a || a.Status === 'Disposed') return;
@@ -3676,8 +3809,8 @@ function dashMaintenance_(user, q) {
   return { year: year, openCount: open.length, older: open.filter(function (o) { return o.days > 7; }).length,
     costYear: round3_(total), avgDays: n ? Math.round(all / n * 10) / 10 : null,
     open: open.sort(function (x, y) { return y.days - x.days; }),
-    costByCategory: list(cost.category), costByLocation: list(cost.location), costByAsset: list(cost.asset).slice(0, 15).map(function (r) { r.code = r.name; r.name = (assets[r.code] || {}).Name || r.code; return r; }),
-    technicians: Object.keys(tech).map(function (k) { return { name: k, requests: tech[k].n, avgDays: Math.round(tech[k].days / tech[k].n * 10) / 10 }; }),
+    costByCategory: list(cost.category, ids.category), costByLocation: list(cost.location, ids.location), costByAsset: list(cost.asset).slice(0, 15).map(function (r) { r.code = r.name; r.name = (assets[r.code] || {}).Name || r.code; return r; }),
+    technicians: Object.keys(tech).map(function (k) { return { id: k === 'Not set' ? '' : k, name: k, requests: tech[k].n, avgDays: Math.round(tech[k].days / tech[k].n * 10) / 10 }; }),
     nearValue: near };
 }
 
@@ -3711,7 +3844,7 @@ function dashCount_(user) {
   });
   var byLoc = Object.keys(locs).map(function (k) {
     var o = locs[k];
-    return { name: o.name, assets: o.assets, counted: o.counted, share: o.assets ? Math.round(o.counted / o.assets * 100) : 0, last: lastCount[k] || '' };
+    return { id: k === '-' ? '' : k, name: o.name, assets: o.assets, counted: o.counted, share: o.assets ? Math.round(o.counted / o.assets * 100) : 0, last: lastCount[k] || '' };
   }).sort(function (x, y) { return x.share - y.share; });
   return { total: total, counted: counted, share: total ? Math.round(counted / total * 100) : 0, stale: stale, missing: missing,
     byLocation: byLoc, stale6: staleList, missingList: missingList, elsewhere: elsewhere.reverse().slice(0, 100) };

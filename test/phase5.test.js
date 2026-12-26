@@ -128,8 +128,37 @@ test('Asset file: data, value, places, repairs, counts and changes', () => {
   assert.strictEqual(ok(admin('dashMaintenance')).costByAsset.every((r) => r.code), true);
 });
 
+test('Drill-down lists match the numbers on the cards', () => {
+  const ov = ok(admin('dashOverview'));
+  const all = ok(admin('dashList', { kind: 'assets' }));
+  assert.strictEqual(all.rows.length, ov.totals.count, 'assets list = Assets card');
+  assert.strictEqual(all.totals.cost, ov.totals.cost);
+  assert.strictEqual(all.totals.nbv, ov.totals.nbv);
+  const loc = ov.split.location[0];
+  assert(loc.id, 'split rows carry an id');
+  const one = ok(admin('dashList', { kind: 'assets', locationId: loc.id }));
+  assert.strictEqual(one.rows.length, loc.count, 'location row = its list');
+  assert.strictEqual(ok(admin('dashList', { kind: 'assets', noBrand: true })).rows.every((r) => r.brand === ''), true);
+  const dp = ok(admin('dashDepr'));
+  assert.strictEqual(ok(admin('dashList', { kind: 'closing' })).totals.nbv, dp.rollForward.closing, 'closing list = Closing card');
+  assert.strictEqual(ok(admin('dashList', { kind: 'opening' })).totals.nbv, dp.rollForward.opening, 'opening list = Opening card');
+  assert.strictEqual(ok(admin('dashList', { kind: 'additions' })).totals.cost, dp.rollForward.additions, 'additions list = Additions card');
+  assert.strictEqual(ok(admin('dashList', { kind: 'deprTotal' })).totals.amount, dp.rollForward.depreciation, 'depreciation list = Depreciation card');
+  dp.byMonth.forEach((m) => assert.strictEqual(ok(admin('dashList', { kind: 'deprMonth', month: m.period })).totals.amount, m.total, 'month ' + m.period));
+  const mt = ok(admin('dashMaintenance'));
+  assert.strictEqual(ok(admin('dashList', { kind: 'repairs', mode: 'open' })).rows.length, mt.openCount);
+  assert.strictEqual(ok(admin('dashList', { kind: 'repairs', mode: 'older' })).rows.length, mt.older);
+  assert.strictEqual(ok(admin('dashList', { kind: 'repairs', mode: 'year' })).totals.cost, mt.costYear);
+  const c = ok(admin('dashCount'));
+  assert.strictEqual(ok(admin('dashList', { kind: 'missing' })).rows.length, c.missing);
+  assert.strictEqual(ok(admin('dashList', { kind: 'stale6' })).rows.length, c.stale);
+  assert.strictEqual(ok(admin('dashList', { kind: 'counted3' })).rows.length, c.counted);
+  assert.strictEqual(ok(admin('dashList', { kind: 'underReview' })).rows.length, ov.excluded.underReview);
+  assert.strictEqual(admin('dashList', { kind: 'nonsense' }).error.code, 'INVALID');
+});
+
 test('Every dashboard action refuses people without access', () => {
-  ['dashAsset', 'dashOverview', 'dashDepr', 'dashLocation', 'dashMaintenance', 'dashCount', 'dashTransfers', 'dashQuality'].forEach((a) => {
+  ['dashList', 'dashAsset', 'dashOverview', 'dashDepr', 'dashLocation', 'dashMaintenance', 'dashCount', 'dashTransfers', 'dashQuality'].forEach((a) => {
     const r = mgt(a, { code: 'FL-000001' });
     assert.strictEqual(r.ok, false, a);
     assert.strictEqual(r.error.code, 'FORBIDDEN', a);

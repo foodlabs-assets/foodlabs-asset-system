@@ -102,23 +102,31 @@
       options.map(function (o) { return h('option', { value: o[0], selected: String(o[0]) === String(value) ? true : null, text: o[1] }); }));
     return s;
   }
-  function stat(label, value, sub, tone) {
-    return h('div', { class: 'kpi' + (tone ? ' ' + tone : '') }, h('div', { class: 'label', text: label }),
+  function stat(label, value, sub, tone, onclick) {
+    var el = h('div', { class: 'kpi' + (tone ? ' ' + tone : '') + (onclick ? ' click' : ''), title: onclick ? 'Click to see the assets' : null }, h('div', { class: 'label', text: label }),
       h('div', { class: 'value' }, value), sub ? h('div', { class: 'sub', text: sub }) : null);
+    if (onclick) { el.setAttribute('role', 'link'); el.setAttribute('tabindex', '0'); el.addEventListener('click', onclick); el.addEventListener('keydown', function (e) { if (e.key === 'Enter') onclick(); }); }
+    return el;
   }
+  /** Opens the list behind a number. q: {kind, asOf?, locationId?, ...} */
+  function go(q) { location.hash = '#/list/' + encodeURIComponent(JSON.stringify(q)); }
+  function pick(o, keys) { var r = {}; keys.forEach(function (k) { if (o && o[k]) r[k] = o[k]; }); return r; }
+  function merge(a, b) { var r = {}; Object.keys(a || {}).forEach(function (k) { r[k] = a[k]; }); Object.keys(b || {}).forEach(function (k) { r[k] = b[k]; }); return r; }
   function delta(now, before, unit) {
     if (before === null || before === undefined) return '';
     var d = Math.round((now - before) * 1000) / 1000;
     return (d > 0 ? '+' : '') + (unit ? money(d) : whole(d)) + ' vs previous month';
   }
-  function bars(rows, valueKey, subFn) {
+  function bars(rows, valueKey, subFn, onRow) {
     var max = rows.reduce(function (m, r) { return Math.max(m, r[valueKey]); }, 0) || 1;
     if (!rows.length) return h('div', { class: 'bars' }, h('div', { class: 'note', text: 'Nothing to show yet.' }));
     return h('div', { class: 'bars' }, rows.map(function (r) {
-      return h('div', { class: 'barrow' },
+      var row = h('div', { class: 'barrow' + (onRow ? ' click' : '') },
         h('div', { class: 'nm', title: r.name, text: r.name }),
         h('div', { class: 'track' }, h('div', { class: 'fill', style: 'width:' + Math.max(0, r[valueKey] / max * 100).toFixed(1) + '%' })),
         h('div', { class: 'num' }, money(r[valueKey]), subFn ? h('small', { text: subFn(r) }) : null));
+      if (onRow) row.addEventListener('click', function () { onRow(r); });
+      return row;
     }));
   }
   function csvCell(v) {
@@ -132,7 +140,7 @@
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
   }
   /** A table with an Export button. cols: [title, key or fn, 'num'?] */
-  function table(title, file, cols, rows, empty) {
+  function table(title, file, cols, rows, empty, onRow) {
     var box = h('div', { class: 'tablebox' },
       h('div', { class: 'tablehead' }, h('h3', { text: title }),
         h('button', { class: 'ghost', onclick: function () {
@@ -143,14 +151,18 @@
     box.appendChild(h('div', { class: 'scroll' }, h('table', { class: 'dt' },
       h('thead', null, h('tr', null, cols.map(function (c) { return h('th', { class: c[2] === 'num' ? 'r' : '', text: c[0] }); }))),
       h('tbody', null, shown.map(function (r) {
-        return h('tr', null, cols.map(function (c) {
+        var tr = h('tr', { class: onRow ? 'click' : null });
+        if (onRow) tr.addEventListener('click', function (e) { if (e.target.tagName !== 'A') onRow(r); });
+        cols.forEach(function (c) {
           var v = typeof c[1] === 'function' ? c[1](r) : r[c[1]];
           if (c[2] === 'num' && typeof v === 'number') v = money(v);
           if ((c[0] === 'Code' || c[0] === 'Asset') && r.code && /^[A-Z]+X?-\d{6}$/i.test(String(r.code)) && v) {
-            return h('td', null, h('a', { class: 'assetlink', href: '#/asset/' + encodeURIComponent(r.code), text: v }));
+            tr.appendChild(h('td', null, h('a', { class: 'assetlink', href: '#/asset/' + encodeURIComponent(r.code), text: v })));
+            return;
           }
-          return h('td', { class: c[2] === 'num' ? 'r' : '', text: v === null || v === undefined ? '' : v });
-        }));
+          tr.appendChild(h('td', { class: c[2] === 'num' ? 'r' : '', text: v === null || v === undefined ? '' : v }));
+        });
+        return tr;
       })))));
     if (rows.length > shown.length) box.appendChild(h('div', { class: 'note', text: 'Showing the first ' + shown.length + ' of ' + whole(rows.length) + '. Export has all of them.' }));
     return box;
@@ -192,6 +204,9 @@
       if (ex.intangible) notes.push(whole(ex.intangible) + ' intangible assets are on the Depreciation page only.');
       if (ex.noCost) notes.push(whole(ex.noCost) + ' counted assets have no cost yet.');
       var opt = d.options;
+      var base = merge({ kind: 'assets', asOf: d.asOf }, pick(q, ['locationId', 'categoryId', 'brandId']));
+      var DIM = { location: ['locationId', 'noLocation'], category: ['categoryId', 'noCategory'], brand: ['brandId', 'noBrand'], department: ['departmentId', 'noDepartment'] };
+      function openRow(r) { var k = DIM[state.by], o = merge({}, base); if (r.id) o[k[0]] = r.id; else o[k[1]] = true; go(o); }
       function list(items, all) { return [['', all]].concat(items.map(function (x) { return [x.id, x.name]; })); }
       return [
         h('h2', { text: 'Overview' }),
@@ -201,16 +216,17 @@
           sel('Brand', q.brandId || '', list(opt.brands, 'All brands'), function (v) { q.brandId = v; route(); })),
         h('div', { class: 'asof', text: 'Tangible assets in use, book value at the end of ' + d.asOf + '. Amounts in KWD.' }),
         h('div', { class: 'kpis' },
-          stat('Assets', whole(d.totals.count), delta(d.totals.count, d.before.count)),
-          stat('Cost', money(d.totals.cost), 'KWD'),
-          stat('Net book value', money(d.totals.nbv), delta(d.totals.nbv, d.before.nbv, true))),
+          stat('Assets', whole(d.totals.count), delta(d.totals.count, d.before.count), '', function () { go(base); }),
+          stat('Cost', money(d.totals.cost), 'KWD', '', function () { go(base); }),
+          stat('Net book value', money(d.totals.nbv), delta(d.totals.nbv, d.before.nbv, true), '', function () { go(base); })),
         h('h2', { text: 'Where the value sits' }),
         h('div', { class: 'seg', role: 'group', 'aria-label': 'Split by' }, [['location', 'Location'], ['category', 'Category'], ['brand', 'Brand'], ['department', 'Department']].map(function (x) {
           return h('button', { class: state.by === x[0] ? 'on' : '', 'data-by': x[0], text: x[1], onclick: function () { state.by = x[0]; route(); } });
         })),
-        bars(rows, 'nbv', function (r) { return whole(r.count) + (r.count === 1 ? ' asset' : ' assets') + ' · cost ' + money(r.cost); }),
-        table('Export the split', 'overview-' + state.by + '-' + d.asOf, [['Name', 'name'], ['Assets', 'count', 'num'], ['Cost', 'cost', 'num'], ['Net book value', 'nbv', 'num']], rows),
-        notes.length ? h('div', { class: 'note', text: notes.join(' ') }) : null
+        bars(rows, 'nbv', function (r) { return whole(r.count) + (r.count === 1 ? ' asset' : ' assets') + ' · cost ' + money(r.cost); }, openRow),
+        table('Export the split', 'overview-' + state.by + '-' + d.asOf, [['Name', 'name'], ['Assets', 'count', 'num'], ['Cost', 'cost', 'num'], ['Net book value', 'nbv', 'num']], rows, null, openRow),
+        notes.length ? h('div', { class: 'note', text: notes.join(' ') }) : null,
+        ex.underReview ? h('div', { class: 'note' }, h('a', { href: '#', class: 'assetlink', onclick: function (e) { e.preventDefault(); go({ kind: 'underReview' }); }, text: 'See the ' + whole(ex.underReview) + ' assets under review' })) : null
       ];
     });
   }
@@ -224,16 +240,19 @@
         h('div', { class: 'filters' }, monthSel(d, q)),
         h('div', { class: 'asof', text: 'Roll-forward from the opening balance to the end of ' + d.asOf + ', tangible and intangible together. Amounts in KWD.' }),
         h('div', { class: 'kpis six' },
-          stat('Opening', money(r.opening)), stat('Additions', money(r.additions)), stat('Disposals', money(-r.disposals)),
-          stat('Depreciation', money(-r.depreciation)), stat('Closing', money(r.closing)),
+          stat('Opening', money(r.opening), '', '', function () { go({ kind: 'opening', asOf: d.asOf }); }), stat('Additions', money(r.additions), '', '', function () { go({ kind: 'additions', asOf: d.asOf }); }),
+          stat('Disposals', money(-r.disposals), '', '', function () { go({ kind: 'disposals', asOf: d.asOf }); }),
+          stat('Depreciation', money(-r.depreciation), '', '', function () { go({ kind: 'deprTotal', asOf: d.asOf }); }),
+          stat('Closing', money(r.closing), '', '', function () { go({ kind: 'closing', asOf: d.asOf }); }),
           stat('Check', money(r.check), r.check === 0 ? 'Adds up' : 'Does not add up', r.check === 0 ? 'good' : 'bad')),
         h('div', { class: 'note', text: 'Tangible ' + money(d.kinds.tangible) + ' · Intangible and fit-out ' + money(d.kinds.intangible) + '. Compare the closing figure with Xero on the Reconciliation page of the assets app.' }),
         h('h2', { text: 'Monthly depreciation' }),
         d.byMonth.length ? h('div', { class: 'cols' }, d.byMonth.map(function (m) {
-          return h('div', { class: 'col' }, h('div', { class: 'colbar', style: 'height:' + Math.max(2, m.total / max * 120).toFixed(0) + 'px', title: m.period + ': ' + money(m.total) }),
+          var colEl = h('div', { class: 'col click', onclick: function () { go({ kind: 'deprMonth', month: m.period, asOf: d.asOf }); } }, h('div', { class: 'colbar', style: 'height:' + Math.max(2, m.total / max * 120).toFixed(0) + 'px', title: m.period + ': ' + money(m.total) }),
             h('div', { class: 'collabel', text: m.period }), h('div', { class: 'colval', text: money(m.total) }));
+          return colEl;
         })) : h('div', { class: 'note', text: 'No month has been approved yet.' }),
-        table('Monthly depreciation by expense account', 'depreciation-by-account', [['Month', 'period']].concat(d.accounts.map(function (a) { return [a, function (m) { return m.byAccount[a] || 0; }, 'num']})).concat([['Total', 'total', 'num']]), d.byMonth),
+        table('Monthly depreciation by expense account', 'depreciation-by-account', [['Month', 'period']].concat(d.accounts.map(function (a) { return [a, function (m) { return m.byAccount[a] || 0; }, 'num']})).concat([['Total', 'total', 'num']]), d.byMonth, null, function (m) { go({ kind: 'deprMonth', month: m.period, asOf: d.asOf }); }),
         table('Fully depreciated and still on the register (at ' + money(1) + ' each)', 'fully-depreciated', [['Code', 'code'], ['Asset', 'name'], ['Category', 'category'], ['Location', 'location'], ['Cost', 'cost', 'num']], d.fullyDepreciated, 'No asset is fully depreciated yet.')
       ];
     });
@@ -245,9 +264,12 @@
       var opts = [['', 'Choose a location']].concat(d.locations.map(function (l) { return [l.id, l.name]; }));
       var optsB = [['', 'No comparison']].concat(d.locations.map(function (l) { return [l.id, l.name]; }));
       function card(l, o) {
+        var L = { locationId: l.id, asOf: d.asOf };
         return h('div', { class: 'kpis four' },
-          stat('Assets', whole(l.count), o ? 'vs ' + whole(o.count) : ''), stat('Net book value', money(l.nbv), o ? 'vs ' + money(o.nbv) : ''),
-          stat('Repairs this year', money(l.maintenance), o ? 'vs ' + money(o.maintenance) : ''), stat('Missing', whole(l.missing), '', l.missing ? 'bad' : ''));
+          stat('Assets', whole(l.count), o ? 'vs ' + whole(o.count) : '', '', function () { go(merge({ kind: 'assets' }, L)); }),
+          stat('Net book value', money(l.nbv), o ? 'vs ' + money(o.nbv) : '', '', function () { go(merge({ kind: 'assets' }, L)); }),
+          stat('Repairs this year', money(l.maintenance), o ? 'vs ' + money(o.maintenance) : '', '', function () { go(merge({ kind: 'repairs', mode: 'year' }, L)); }),
+          stat('Missing', whole(l.missing), '', l.missing ? 'bad' : '', function () { go(merge({ kind: 'missing' }, L)); }));
       }
       var out = [h('h2', { text: 'Locations' }),
         h('div', { class: 'filters' }, monthSel(d, q),
@@ -267,25 +289,27 @@
   function maintenance() {
     page('maintenance', 'dashMaintenance', {}, function (d) {
       return [h('h2', { text: 'Maintenance' }),
-        h('div', { class: 'kpis four' }, stat('Open requests', whole(d.openCount)), stat('Open more than 7 days', whole(d.older), '', d.older ? 'warn' : ''),
-          stat('Repair cost ' + d.year, money(d.costYear), 'KWD'), stat('Average repair time', d.avgDays === null ? '-' : d.avgDays + ' days', 'request to work done')),
-        h('h3', { text: 'Cost by category' }), bars(d.costByCategory, 'cost'),
-        h('h3', { text: 'Cost by location' }), bars(d.costByLocation, 'cost'),
+        h('div', { class: 'kpis four' }, stat('Open requests', whole(d.openCount), '', '', function () { go({ kind: 'repairs', mode: 'open' }); }),
+          stat('Open more than 7 days', whole(d.older), '', d.older ? 'warn' : '', function () { go({ kind: 'repairs', mode: 'older' }); }),
+          stat('Repair cost ' + d.year, money(d.costYear), 'KWD', '', function () { go({ kind: 'repairs', mode: 'year' }); }), stat('Average repair time', d.avgDays === null ? '-' : d.avgDays + ' days', 'request to work done')),
+        h('h3', { text: 'Cost by category' }), bars(d.costByCategory, 'cost', null, function (r) { go({ kind: 'repairs', mode: 'year', categoryId: r.id }); }),
+        h('h3', { text: 'Cost by location' }), bars(d.costByLocation, 'cost', null, function (r) { go({ kind: 'repairs', mode: 'year', locationId: r.id }); }),
         table('Open requests', 'maintenance-open', [['Request', 'id'], ['Asset', function (r) { return r.code + ' ' + r.name; }], ['Location', 'location'], ['Type', 'type'], ['Status', 'status'], ['Days open', 'days']], d.open, 'No open requests.'),
         table('Repairs close to the asset value', 'maintenance-near-value', [['Asset', function (r) { return r.code + ' ' + r.name; }], ['Location', 'location'], ['Repairs', 'repairs', 'num'], ['Book value', 'nbv', 'num'], ['Share', function (r) { return r.share === null ? 'Above value' : r.share + '%'; }]], d.nearValue, 'No asset has repairs above half of its value.'),
         table('Cost by asset (top 15)', 'maintenance-by-asset', [['Asset', 'name'], ['Cost', 'cost', 'num']], d.costByAsset),
-        table('Repair time per technician', 'maintenance-technicians', [['Technician', 'name'], ['Requests', 'requests'], ['Average days', 'avgDays']], d.technicians, 'No finished work yet.')];
+        table('Repair time per technician', 'maintenance-technicians', [['Technician', 'name'], ['Requests', 'requests'], ['Average days', 'avgDays']], d.technicians, 'No finished work yet.', function (r) { go({ kind: 'repairs', mode: 'tech', technician: r.id }); })];
     });
   }
 
   function count() {
     page('count', 'dashCount', {}, function (d) {
       return [h('h2', { text: 'Stock count' }),
-        h('div', { class: 'kpis' }, stat('Counted in the last 3 months', d.share + '%', whole(d.counted) + ' of ' + whole(d.total) + ' assets'),
-          stat('Not scanned for 6+ months', whole(d.stale), '', d.stale ? 'warn' : ''), stat('Missing now', whole(d.missing), '', d.missing ? 'bad' : '')),
+        h('div', { class: 'kpis' }, stat('Counted in the last 3 months', d.share + '%', whole(d.counted) + ' of ' + whole(d.total) + ' assets', '', function () { go({ kind: 'counted3' }); }),
+          stat('Not scanned for 6+ months', whole(d.stale), '', d.stale ? 'warn' : '', function () { go({ kind: 'stale6' }); }),
+          stat('Missing now', whole(d.missing), '', d.missing ? 'bad' : '', function () { go({ kind: 'missing' }); })),
         h('h3', { text: 'Share counted, by location' }),
         h('div', { class: 'bars' }, d.byLocation.length ? d.byLocation.map(function (r) {
-          return h('div', { class: 'barrow' }, h('div', { class: 'nm', text: r.name }),
+          return h('div', { class: 'barrow click', onclick: function () { if (r.id) go({ kind: 'assets', locationId: r.id }); } }, h('div', { class: 'nm', text: r.name }),
             h('div', { class: 'track' }, h('div', { class: 'fill' + (r.share < 50 ? ' low' : ''), style: 'width:' + r.share + '%' })),
             h('div', { class: 'num' }, r.share + '%', h('small', { text: r.last ? 'Last count ' + r.last : 'Never counted' })));
         }) : h('div', { class: 'note', text: 'Nothing to show yet.' })),
@@ -413,10 +437,28 @@
     download('asset-file-' + i.code + '.csv', ['Item', 'Value'], out);
   }
 
+  /** The list behind a number: opened from any card, bar or row. */
+  function listPage(q) {
+    loading();
+    api('dashList', q).then(function (d) {
+      var t = d.totals, bits = [whole(t.count) + (t.count === 1 ? ' row' : ' rows')];
+      if (t.cost !== undefined) bits.push('cost ' + money(t.cost));
+      if (t.nbv !== undefined) bits.push('book value ' + money(t.nbv));
+      if (t.amount !== undefined) bits.push('total ' + money(t.amount));
+      frame('', [
+        h('div', { class: 'filehead' }, h('button', { class: 'ghost', onclick: function () { if (history.length > 1) history.back(); else location.hash = '#/overview'; }, text: 'Back' }), h('h2', { text: d.title })),
+        d.subtitle ? h('div', { class: 'asof', text: d.subtitle }) : null,
+        h('div', { class: 'asof', text: bits.join(' · ') + '. Amounts in KWD.' }),
+        table('Assets', 'list-' + (q.kind || 'assets'), d.columns, d.rows, 'Nothing here.')
+      ]);
+    }).catch(fail);
+  }
+
   var ROUTES = { overview: overview, depreciation: depreciation, locations: locations, maintenance: maintenance, count: count, transfers: transfers, quality: quality };
   function route() {
     if (!state.token) return renderLogin();
     var name = (location.hash || '#/overview').replace('#/', '');
+    if (name.indexOf('list/') === 0) { var lq; try { lq = JSON.parse(decodeURIComponent(name.slice(5))); } catch (e) { lq = { kind: 'assets' }; } return listPage(lq); }
     if (name.indexOf('asset/') === 0) return assetFile(decodeURIComponent(name.slice(6)));
     (ROUTES[name] || overview)();
   }

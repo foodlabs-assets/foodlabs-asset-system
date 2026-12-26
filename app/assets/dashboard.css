@@ -78,3 +78,7 @@
 .photogroup { margin-bottom: 12px; }
 .lightbox { position: fixed; inset: 0; background: rgba(0,0,0,.82); display: flex; align-items: center; justify-content: center; z-index: 50; cursor: zoom-out; }
 .lightbox img { max-width: 94vw; max-height: 94vh; border-radius: 8px; }
+
+.kpi.click, .barrow.click, .col.click, tr.click { cursor: pointer; }
+.kpi.click:hover, .kpi.click:focus-visible { border-color: #0f5e4b; box-shadow: 0 0 0 2px #cfe6df; outline: none; }
+.barrow.click:hover, tr.click:hover, .col.click:hover { background: #eef6f3; }
