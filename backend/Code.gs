@@ -10,7 +10,7 @@
  * runs on another origin and cannot send Google cookies.
  */
 
-var APP_VERSION = '0.6.1';
+var APP_VERSION = '0.6.2';
 var TZ = 'Asia/Kuwait';
 
 var ROLES = ['Admin', 'Accounting', 'Management', 'Manager', 'Technician', 'CountTeam'];
@@ -3414,7 +3414,8 @@ function dashOverview_(user, q) {
   requireDashboard_(user);
   q = q || {};
   var per = dashPeriod_(q.asOf), lk = dashLookups_(), lines = linesIndex_();
-  var split = { location: {}, category: {}, brand: {}, department: {} };
+  var split = { location: {}, category: {}, type: {}, brand: {}, department: {} };
+  var typeNames = {}; readTable_('Types').forEach(function (t) { typeNames[t.TypeId] = t.Name; });
   var cur = { count: 0, cost: 0, nbv: 0 }, prev = { count: 0, nbv: 0 };
   var excluded = { underReview: 0, intangible: 0, noCost: 0 };
   function add(dim, key, name, cost, nbv) {
@@ -3435,6 +3436,7 @@ function dashOverview_(user, q) {
     var nbv = nbvAt_(a, per.p, lines);
     add('location', a.LocationId || '-', dashLocName_(lk, a.LocationId), cost, nbv);
     add('category', a.CategoryId || '-', cat ? cat.Name : 'No category', cost, nbv);
+    add('type', a.TypeId || '-', a.TypeId ? (typeNames[a.TypeId] || a.TypeId) : 'No type', cost, nbv);
     add('brand', a.BrandId || '-', a.BrandId ? (lk.brands[a.BrandId] || a.BrandId) : 'No brand', cost, nbv);
     add('department', a.DepartmentId || '-', a.DepartmentId ? (lk.deps[a.DepartmentId] || a.DepartmentId) : 'No department', cost, nbv);
     cur.count += 1; cur.cost += cost; cur.nbv += nbv;
@@ -3650,6 +3652,7 @@ function dashList_(user, q) {
   var byCode = {}; all.forEach(function (a) { byCode[a.AssetCode] = a; });
   var todayM = String(today_()).slice(0, 7);
   var cutoff3 = monthStr_(monthIdx_(todayM) - 3), cutoff6 = monthStr_(monthIdx_(todayM) - 6);
+  var typeNames = {}; readTable_('Types').forEach(function (t) { typeNames[t.TypeId] = t.Name; });
   function isTangible(a) { var c = lk.cats[a.CategoryId]; return !(c && c.AssetKind === 'Intangible'); }
   function assetRow(a, p) {
     var cost = Number(a.Cost) || 0;
@@ -3663,6 +3666,7 @@ function dashList_(user, q) {
   function filt(a) {
     if (q.locationId && a.LocationId !== q.locationId) return false;
     if (q.categoryId && a.CategoryId !== q.categoryId) return false;
+    if (q.typeId && a.TypeId !== q.typeId) return false;
     if (q.brandId && a.BrandId !== q.brandId) return false;
     if (q.departmentId && a.DepartmentId !== q.departmentId) return false;
     return true;
@@ -3671,6 +3675,7 @@ function dashList_(user, q) {
     var parts = [];
     if (q.locationId) parts.push(dashLocName_(lk, q.locationId));
     if (q.categoryId) parts.push((lk.cats[q.categoryId] || {}).Name || q.categoryId);
+    if (q.typeId) parts.push(typeNames[q.typeId] || q.typeId);
     if (q.brandId) parts.push(lk.brands[q.brandId] || q.brandId);
     if (q.departmentId) parts.push(lk.deps[q.departmentId] || q.departmentId);
     return parts.join(' · ');
@@ -3681,6 +3686,7 @@ function dashList_(user, q) {
     all.forEach(function (a) {
       if (a.Status === 'Under review' || !isTangible(a) || !inBooksAt_(a, per.p)) return;
       if (q.noBrand && a.BrandId) return;
+      if (q.noType && a.TypeId) return;
       if (q.noDepartment && a.DepartmentId) return;
       if (q.noCategory && a.CategoryId) return;
       if (q.noLocation && a.LocationId) return;

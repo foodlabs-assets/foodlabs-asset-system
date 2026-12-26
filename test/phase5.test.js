@@ -138,6 +138,11 @@ test('Drill-down lists match the numbers on the cards', () => {
   assert(loc.id, 'split rows carry an id');
   const one = ok(admin('dashList', { kind: 'assets', locationId: loc.id }));
   assert.strictEqual(one.rows.length, loc.count, 'location row = its list');
+  assert(Array.isArray(ov.split.type) && ov.split.type.length >= 1, 'split by type exists');
+  assert.strictEqual(ov.split.type.reduce((n, r) => n + r.count, 0), ov.totals.count, 'types add up to the total');
+  assert.strictEqual(ov.split.type.reduce((n, r) => n + r.nbv, 0).toFixed(3), ov.totals.nbv.toFixed(3));
+  const ty = ov.split.type.find((r) => r.id);
+  assert.strictEqual(ok(admin('dashList', { kind: 'assets', typeId: ty.id })).rows.length, ty.count, 'type row = its list');
   assert.strictEqual(ok(admin('dashList', { kind: 'assets', noBrand: true })).rows.every((r) => r.brand === ''), true);
   const dp = ok(admin('dashDepr'));
   assert.strictEqual(ok(admin('dashList', { kind: 'closing' })).totals.nbv, dp.rollForward.closing, 'closing list = Closing card');

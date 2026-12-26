@@ -205,7 +205,7 @@
       if (ex.noCost) notes.push(whole(ex.noCost) + ' counted assets have no cost yet.');
       var opt = d.options;
       var base = merge({ kind: 'assets', asOf: d.asOf }, pick(q, ['locationId', 'categoryId', 'brandId']));
-      var DIM = { location: ['locationId', 'noLocation'], category: ['categoryId', 'noCategory'], brand: ['brandId', 'noBrand'], department: ['departmentId', 'noDepartment'] };
+      var DIM = { location: ['locationId', 'noLocation'], category: ['categoryId', 'noCategory'], type: ['typeId', 'noType'], brand: ['brandId', 'noBrand'], department: ['departmentId', 'noDepartment'] };
       function openRow(r) { var k = DIM[state.by], o = merge({}, base); if (r.id) o[k[0]] = r.id; else o[k[1]] = true; go(o); }
       function list(items, all) { return [['', all]].concat(items.map(function (x) { return [x.id, x.name]; })); }
       return [
@@ -220,7 +220,7 @@
           stat('Cost', money(d.totals.cost), 'KWD', '', function () { go(base); }),
           stat('Net book value', money(d.totals.nbv), delta(d.totals.nbv, d.before.nbv, true), '', function () { go(base); })),
         h('h2', { text: 'Where the value sits' }),
-        h('div', { class: 'seg', role: 'group', 'aria-label': 'Split by' }, [['location', 'Location'], ['category', 'Category'], ['brand', 'Brand'], ['department', 'Department']].map(function (x) {
+        h('div', { class: 'seg', role: 'group', 'aria-label': 'Split by' }, [['location', 'Location'], ['category', 'Category'], ['type', 'Type'], ['brand', 'Brand'], ['department', 'Department']].map(function (x) {
           return h('button', { class: state.by === x[0] ? 'on' : '', 'data-by': x[0], text: x[1], onclick: function () { state.by = x[0]; route(); } });
         })),
         bars(rows, 'nbv', function (r) { return whole(r.count) + (r.count === 1 ? ' asset' : ' assets') + ' · cost ' + money(r.cost); }, openRow),
